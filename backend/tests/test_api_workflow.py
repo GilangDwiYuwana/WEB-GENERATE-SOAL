@@ -233,8 +233,13 @@ def test_english_rebus_marks_manual_image_and_manual_rebus_edit(client, auth_hea
     data = gen_resp.get_json()
     assert data["ringkasan"]["target_komposisi"] == {"Mudah": 4, "Sedang": 0, "Sulit": 0}
     for d in data["job"]["drafts"]:
-        assert d["gambar_status"] == "gambar_manual"
+        assert d["gambar_status"] == "otomatis"
+        assert 3 <= len(d["rebus"]) <= 4
+        assert d["gambar_path"]
         assert d["validasi"]["bisa_disetujui"] is True
+        img_resp = client.get(f"/api/drafts/{d['id']}/image", headers=auth_headers)
+        assert img_resp.status_code == 200
+        assert img_resp.mimetype == "image/png"
 
     # Uji penyusunan rebus manual + auto_build_texts lewat PATCH
     id_pkg = client.get("/api/packages", headers=auth_headers).get_json()["packages"][0]["id"]

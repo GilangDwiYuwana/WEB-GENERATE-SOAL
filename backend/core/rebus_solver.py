@@ -12,13 +12,19 @@ from backend.core.rebus_rules import (
 )
 
 
-def _icon_primary_word(icon: dict[str, Any]) -> str:
-    raw = str(icon.get("kata_utama") or icon.get("nama_id") or "")
+def _icon_primary_word(icon: dict[str, Any], language: str = "id") -> str:
+    if (language or "id").strip().lower() == "en":
+        raw = str(icon.get("nama_en") or "")
+    else:
+        raw = str(icon.get("kata_utama") or icon.get("nama_id") or "")
     return normalize_for_comparison(raw)
 
 
 def _build_icon_result_index(
-    icons: list[dict[str, Any]], *, allow_ambiguous: bool = False
+    icons: list[dict[str, Any]],
+    *,
+    allow_ambiguous: bool = False,
+    language: str = "id",
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
     """Bangun indeks cepat dari hasil teks -> daftar opsi sel ikon polos & ikon bercoret (1-3 huruf).
 
@@ -32,7 +38,7 @@ def _build_icon_result_index(
         if is_ambig and not allow_ambiguous:
             continue
 
-        kata = _icon_primary_word(icon)
+        kata = _icon_primary_word(icon, language=language)
         kode_hex = str(icon.get("kode_hex", "")).strip().lower()
         if not kata or not kode_hex or len(kata) < 2:
             continue
@@ -100,6 +106,7 @@ def solve_rebus(
     max_candidates: int = 5,
     weights: dict[str, int] | None = None,
     allow_ambiguous: bool = False,
+    language: str = "id",
 ) -> list[dict[str, Any]]:
     """Susun kandidat rebus 3-4 sel deterministik sesuai aturan merah di latar krem.
 
@@ -128,7 +135,7 @@ def solve_rebus(
         word_boundaries.add(acc)
 
     plain_index, crossed_index = _build_icon_result_index(
-        icons, allow_ambiguous=allow_ambiguous
+        icons, allow_ambiguous=allow_ambiguous, language=language
     )
 
     n = len(target)
@@ -166,6 +173,9 @@ def solve_rebus(
                         if end2 > n:
                             continue
                         teks = target[end:end2]
+                        # Hindari mencoret huruf X lalu langsung menambah huruf X yang sama persis
+                        if opt["coret"] == teks and opt["kata"].endswith(teks):
+                            continue
                         b2_pen = (
                             0.0
                             if (at_word_start and end2 in word_boundaries)
@@ -302,6 +312,15 @@ def solve_rebus(
                 cells
                 and cells[-1]["tipe"] == "huruf"
                 and step_cells[0]["tipe"] == "huruf"
+            ):
+                continue
+            # Hindari mencoret akhir kata X lalu langsung menambah huruf X yang sama persis
+            if (
+                cells
+                and cells[-1]["tipe"] == "ikon"
+                and step_cells[0]["tipe"] == "huruf"
+                and cells[-1].get("coret") == step_cells[0].get("teks")
+                and str(cells[-1].get("kata", "")).endswith(str(step_cells[0].get("teks", "")))
             ):
                 continue
 

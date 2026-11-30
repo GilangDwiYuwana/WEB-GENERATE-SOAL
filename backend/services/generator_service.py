@@ -190,41 +190,36 @@ def _prepare_rebus_and_materials(
         str(ic.get("kode_hex", "")).strip().lower(): ic
         for ic in icons_by_id.values()
     }
-    if bahasa == "en":
-        gambar_status = "gambar_manual"
-        deskripsi_bahan = (
-            "Text-based English Rebus visual layout (manual image creation required)."
+    solver_lang = "en" if (bahasa or "id").strip().lower() == "en" else "id"
+    candidates = solve_rebus(
+        jawaban_utama,
+        icons,
+        max_candidates=5,
+        weights=bobot_skor,
+        allow_ambiguous=False,
+        language=solver_lang,
+    )
+    if candidates:
+        rebus = candidates[0]["rebus"]
+        gambar_status = "otomatis"
+        deskripsi_bahan = build_neutral_visual_description(
+            rebus,
+            icons_by_id=icons_by_id,
+            icons_by_hex=icons_by_hex,
+            language=solver_lang,
+            neutral_mode=neutral_mode,
         )
-        penjelasan_bahan = f"Visual text arrangement forming the phrase: {jawaban_utama}."
-    else:
-        candidates = solve_rebus(
+        penjelasan_bahan = build_explanation(
+            rebus,
             jawaban_utama,
-            icons,
-            max_candidates=5,
-            weights=bobot_skor,
-            allow_ambiguous=False,
+            icons_by_id=icons_by_id,
+            icons_by_hex=icons_by_hex,
+            language=solver_lang,
         )
-        if candidates:
-            rebus = candidates[0]["rebus"]
-            gambar_status = "otomatis"
-            deskripsi_bahan = build_neutral_visual_description(
-                rebus,
-                icons_by_id=icons_by_id,
-                icons_by_hex=icons_by_hex,
-                language="id",
-                neutral_mode=neutral_mode,
-            )
-            penjelasan_bahan = build_explanation(
-                rebus,
-                jawaban_utama,
-                icons_by_id=icons_by_id,
-                icons_by_hex=icons_by_hex,
-                language="id",
-            )
-        else:
-            gambar_status = "butuh_susunan_manual"
-            deskripsi_bahan = ""
-            penjelasan_bahan = ""
+    else:
+        gambar_status = "butuh_susunan_manual"
+        deskripsi_bahan = ""
+        penjelasan_bahan = ""
 
     skor = calculate_difficulty_score(
         rebus,
@@ -466,12 +461,21 @@ def _collect_valid_candidates(
     sekaligus memastikan jawaban yang melebihi batas huruf paket atau tidak bisa disusun
     menjadi 3-4 sel rebus otomatis langsung tersingkir sebelum menjadi draf.
     """
+    is_en = (bahasa or "id").strip().lower() == "en"
     icon_words = sorted(
         {
-            normalize_for_comparison(str(ic.get("kata_utama") or ic.get("nama_id") or ""))
+            normalize_for_comparison(
+                str(ic.get("nama_en") or "")
+                if is_en
+                else str(ic.get("kata_utama") or ic.get("nama_id") or "")
+            )
             for ic in icons
             if not ic.get("ambigu")
-            and normalize_for_comparison(str(ic.get("kata_utama") or ic.get("nama_id") or ""))
+            and normalize_for_comparison(
+                str(ic.get("nama_en") or "")
+                if is_en
+                else str(ic.get("kata_utama") or ic.get("nama_id") or "")
+            )
         }
     )
 
@@ -557,7 +561,7 @@ def _collect_valid_candidates(
                     runtime_settings=runtime_settings,
                 )
                 prep["usulan_kesulitan"] = str(item.get("usulan_kesulitan") or "Mudah")
-                if bahasa == "en" or prep["rebus"]:
+                if prep["rebus"]:
                     accepted_solvable.append(prep)
                     if len(accepted_solvable) >= jumlah:
                         break

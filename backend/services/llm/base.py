@@ -251,16 +251,26 @@ class LLMProvider(ABC):
 
         ideal_max = max(8, min(batas_huruf - 2, 14))
         icon_hint = ""
-        if icon_words and lang_code != "en":
+        if icon_words:
             sample_icons = ", ".join(icon_words[:120])
-            icon_hint = (
-                "\n- PENTING AGAR GAMBAR REBUS BISA DISUSUN OTOMATIS (3-4 sel):\n"
-                "  Setiap jawaban HARUS tersusun dari gabungan 2 kata (atau maksimal 3 kata pendek) "
-                "yang ejaannya cocok atau sangat mirip (beda 1-3 huruf saja) dengan kata-kata benda "
-                f"di katalog ikon berikut: {sample_icons}.\n"
-                "  Contoh bagus: 'BUNGA KAMBOJA' (BUNGA + KAMBING - ING + OJA), "
-                "'KUCING BURUK' (KUCING + BURUNG - NG + K), 'MATA HARI', 'BUAH TANGAN', 'KAKI TANGAN', 'NASI BUBUR'.\n"
-            )
+            if lang_code == "en":
+                icon_hint = (
+                    "\n- IMPORTANT FOR AUTOMATIC 2x2 REBUS IMAGE GENERATION (3-4 cells):\n"
+                    "  Every answer MUST be a natural, popular English phrase (2-3 short words) "
+                    "whose spelling uses or closely resembles (differing by 1-3 letters) the English icon words "
+                    f"from our catalog: {sample_icons}.\n"
+                    "  Good examples: 'APPLE PIE' (APPLE + PIG - G + E), 'STAR FISH', "
+                    "'SUN FLOWER', 'CAT WALK' (CAT + WHALE - HALE + WALK), 'BOOK SHOP', 'MOON LIGHT', 'FISH BOWL'.\n"
+                )
+            else:
+                icon_hint = (
+                    "\n- PENTING AGAR GAMBAR REBUS BISA DISUSUN OTOMATIS (3-4 sel):\n"
+                    "  Setiap jawaban HARUS tersusun dari gabungan 2 kata (atau maksimal 3 kata pendek) "
+                    "yang ejaannya cocok atau sangat mirip (beda 1-3 huruf saja) dengan kata-kata benda "
+                    f"di katalog ikon berikut: {sample_icons}.\n"
+                    "  Contoh bagus: 'BUNGA KAMBOJA' (BUNGA + KAMBING - ING + OJA), "
+                    "'KUCING BURUK' (KUCING + BURUNG - NG + K), 'MATA HARI', 'BUAH TANGAN', 'KAKI TANGAN', 'NASI BUBUR'.\n"
+                )
 
         system_prompt = (
             "Kamu adalah asisten penyusun ide soal untuk game tebak gambar (rebus) 'Main Yuk!'. "

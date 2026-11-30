@@ -1151,7 +1151,7 @@ SEED_ICONS: list[dict] = [
         "sinonim": ["kembang"],
         "nama_en": "blossom",
         "deskripsi_netral": "kelopak merah berkelopak lima dengan pusat kecil di tengah",
-        "deskripsi_netral_en": "a five-petaled red blossom with a small center",
+        "deskripsi_netral_en": "a five-petaled red plant shape with a small center",
         "tag": ["alam", "populer"],
     },
 ]

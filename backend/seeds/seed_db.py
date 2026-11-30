@@ -240,6 +240,8 @@ def seed_all(app: Flask) -> dict[str, int]:
                 if not existing_ic.kata_utama:
                     existing_ic.kata_utama = icon_data["kata_utama"]
                 existing_ic.ambigu = bool(icon_data["ambigu"])
+                if icon_data.get("deskripsi_netral_en") and existing_ic.deskripsi_netral_en != icon_data["deskripsi_netral_en"]:
+                    existing_ic.deskripsi_netral_en = icon_data["deskripsi_netral_en"]
                 desc_lower = (existing_ic.deskripsi_netral or "").lower()
                 cleaned_sin = [
                     s
