@@ -1,0 +1,473 @@
+"""Antarmuka dasar LLMProvider dengan validasi skema JSON dan retry maksimal 2 kali."""
+
+from __future__ import annotations
+
+import json
+import re
+from abc import ABC, abstractmethod
+from typing import Any
+
+import jsonschema
+
+from backend.core.normalizer import strip_em_dash
+
+ANSWERS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["soal"],
+    "additionalProperties": False,
+    "properties": {
+        "soal": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "type": "object",
+                "required": ["jawaban_utama"],
+                "properties": {
+                    "jawaban_utama": {"type": "string", "minLength": 2},
+                    "usulan_kesulitan": {"type": "string"},
+                },
+                "additionalProperties": True,
+            },
+        }
+    },
+}
+
+TEXTS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["petunjuk", "penjelasan", "deskripsi_visual"],
+    "properties": {
+        "petunjuk": {"type": "string", "minLength": 3},
+        "penjelasan": {"type": "string", "minLength": 3},
+        "deskripsi_visual": {"type": "string"},
+    },
+    "additionalProperties": True,
+}
+
+BATCH_TEXTS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["items"],
+    "properties": {
+        "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "type": "object",
+                "required": ["urutan", "petunjuk", "penjelasan", "deskripsi_visual"],
+                "properties": {
+                    "urutan": {"type": "integer"},
+                    "petunjuk": {"type": "string", "minLength": 3},
+                    "penjelasan": {"type": "string", "minLength": 3},
+                    "deskripsi_visual": {"type": "string"},
+                },
+                "additionalProperties": True,
+            },
+        }
+    },
+}
+
+REPAIR_HINTS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["items"],
+    "properties": {
+        "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "type": "object",
+                "required": ["urutan", "petunjuk"],
+                "properties": {
+                    "urutan": {"type": "integer"},
+                    "petunjuk": {"type": "string", "minLength": 5},
+                },
+                "additionalProperties": True,
+            },
+        }
+    },
+}
+
+_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+
+
+class LLMError(RuntimeError):
+    """Galat umum pemanggilan LLM."""
+
+
+class LLMValidationError(LLMError):
+    """Output LLM gagal lolos validasi skema JSON setelah percobaan ulang."""
+
+
+def _extract_json_object(raw_text: str) -> dict[str, Any]:
+    """Ekstrak dan parse JSON object dari respons teks LLM."""
+    text = (raw_text or "").strip()
+    if not text:
+        raise ValueError("Respons LLM kosong.")
+
+    m = _JSON_FENCE_RE.search(text)
+    if m:
+        text = m.group(1).strip()
+
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        # Coba ambil dari kurung kurawal pertama sampai terakhir
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            parsed = json.loads(text[start : end + 1])
+        else:
+            raise
+
+    if not isinstance(parsed, dict):
+        raise ValueError("Root JSON harus berupa objek (dict).")
+    return parsed
+
+
+class LLMProvider(ABC):
+    """Antarmuka provider LLM yang dapat diganti (Anthropic, Gemini, Mock)."""
+
+    provider_name: str = "unknown"
+    model_name: str = ""
+    max_retries: int = 2
+
+    def __init__(self) -> None:
+        self._usage_records: list[dict[str, int]] = []
+
+    def reset_usage(self) -> None:
+        self._usage_records = []
+
+    def _record_usage(self, input_tokens: int = 0, output_tokens: int = 0) -> None:
+        self._usage_records.append(
+            {
+                "input_tokens": max(0, int(input_tokens)),
+                "output_tokens": max(0, int(output_tokens)),
+            }
+        )
+
+    def get_usage_summary(self) -> dict[str, Any]:
+        """Ringkasan pemakaian token dan estimasi biaya USD seluruh pemanggilan sejak reset."""
+        calls = len(self._usage_records)
+        input_tokens = sum(r["input_tokens"] for r in self._usage_records)
+        output_tokens = sum(r["output_tokens"] for r in self._usage_records)
+        total_tokens = input_tokens + output_tokens
+
+        # Estimasi tarif publik per 1 juta token (USD); mock = $0
+        input_rate_per_m = 0.0
+        output_rate_per_m = 0.0
+        if self.provider_name == "anthropic":
+            model_lower = (self.model_name or "").lower()
+            if "haiku" in model_lower:
+                input_rate_per_m, output_rate_per_m = 0.80, 4.00
+            elif "opus" in model_lower:
+                input_rate_per_m, output_rate_per_m = 15.00, 75.00
+            else:
+                input_rate_per_m, output_rate_per_m = 3.00, 15.00
+        elif self.provider_name == "gemini":
+            input_rate_per_m, output_rate_per_m = 0.30, 2.50
+
+        cost_usd = round(
+            (input_tokens / 1_000_000) * input_rate_per_m
+            + (output_tokens / 1_000_000) * output_rate_per_m,
+            6,
+        )
+        return {
+            "provider": self.provider_name,
+            "model": self.model_name or self.provider_name,
+            "calls": calls,
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": total_tokens,
+            "estimasi_biaya_usd": cost_usd,
+        }
+
+    @abstractmethod
+    def _complete_json(
+        self, system_prompt: str, user_prompt: str, context: dict[str, Any]
+    ) -> str:
+        """Kirim prompt ke model dan kembalikan string respons mentah (diharapkan JSON)."""
+
+    def _call_with_schema(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        schema: dict[str, Any],
+        context: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Panggil LLM, validasi terhadap skema JSON, dan ulangi maks 2 kali bila gagal."""
+        current_prompt = user_prompt
+        last_error: str = ""
+
+        for attempt in range(self.max_retries + 1):
+            before_count = len(getattr(self, "_usage_records", []))
+            raw = self._complete_json(system_prompt, current_prompt, context)
+            # Pastikan setiap panggilan tercatat walau subclass sederhana tidak memanggil _record_usage
+            if not hasattr(self, "_usage_records"):
+                self._usage_records = []
+            if len(self._usage_records) == before_count:
+                self._record_usage(0, 0)
+            try:
+                data = _extract_json_object(raw)
+                jsonschema.validate(instance=data, schema=schema)
+                return data
+            except (json.JSONDecodeError, ValueError, jsonschema.ValidationError) as exc:
+                last_error = str(exc)
+                if attempt < self.max_retries:
+                    current_prompt = (
+                        f"{user_prompt}\n\n"
+                        f"PERBAIKAN WAJIB (percobaan ulang {attempt + 1}): "
+                        f"Output JSON sebelumnya gagal validasi dengan galat: {last_error}. "
+                        f"Keluarkan HANYA objek JSON valid sesuai skema yang diminta tanpa teks tambahan."
+                    )
+
+        raise LLMValidationError(
+            f"Output LLM gagal validasi skema JSON setelah {self.max_retries + 1} percobaan: {last_error}"
+        )
+
+    def propose_answers(
+        self,
+        *,
+        tema: str,
+        jumlah: int,
+        batas_huruf: int,
+        kata_min: int,
+        kata_maks: int,
+        bahasa: str = "id",
+        avoid_answers: list[str] | None = None,
+        catatan: str = "",
+    ) -> list[dict[str, Any]]:
+        """Minta AI mengusulkan daftar jawaban sesuai ketentuan paket.
+
+        AI hanya mengusulkan kandidat jawaban dan usulan kesulitan (bukan keputusan akhir).
+        Penghitungan huruf, validasi, dan skor kesulitan dilakukan oleh kode.
+        """
+        avoid_list = avoid_answers or []
+        lang_code = (bahasa or "id").strip().lower()
+        if lang_code == "en":
+            lang_label = "Bahasa Inggris (English Rebus)"
+        elif lang_code == "min":
+            lang_label = "Bahasa Minangkabau (kosakata & ungkapan Minangkabau sehari-hari)"
+        else:
+            lang_label = "Bahasa Indonesia"
+
+        system_prompt = (
+            "Kamu adalah asisten penyusun ide soal untuk game tebak gambar (rebus) 'Main Yuk!'. "
+            "Keluarkan HANYA JSON valid dengan format: "
+            '{"soal": [{"jawaban_utama": "CONTOH JAWABAN", "usulan_kesulitan": "Mudah"}]}. '
+            "Jangan menyertakan teks di luar JSON."
+        )
+        user_prompt = (
+            f"Usulkan {jumlah} jawaban soal kuis tebak gambar.\n"
+            f"- Tema: {tema}\n"
+            f"- Bahasa: {lang_label}\n"
+            f"- Perkiraan panjang: sekitar {kata_min} sampai {kata_maks} kata, maksimal sekitar {batas_huruf} huruf.\n"
+            f"- Gunakan HURUF BESAR A-Z dan spasi.\n"
+            f"- Hindari semua jawaban berikut: {json.dumps(avoid_list[:80], ensure_ascii=False)}\n"
+            f"- Catatan tambahan editor: {catatan or '-'}\n"
+            "Kembalikan JSON valid sesuai skema."
+        )
+
+        ctx = {
+            "task": "propose_answers",
+            "tema": tema,
+            "jumlah": jumlah,
+            "batas_huruf": batas_huruf,
+            "kata_min": kata_min,
+            "kata_maks": kata_maks,
+            "bahasa": bahasa,
+            "avoid_answers": avoid_list,
+            "catatan": catatan,
+        }
+        result = self._call_with_schema(system_prompt, user_prompt, ANSWERS_SCHEMA, ctx)
+        return result["soal"]
+
+    def write_question_texts(
+        self,
+        *,
+        jawaban_utama: str,
+        rebus: list[dict[str, Any]],
+        deskripsi_bahan: str,
+        penjelasan_bahan: str,
+        bahasa: str = "id",
+        neutral_mode: bool = True,
+        catatan: str = "",
+    ) -> dict[str, str]:
+        """Minta AI menulis petunjuk, penjelasan, dan merapikan deskripsi visual dari bahan terverifikasi kode."""
+        lang_code = (bahasa or "id").lower()
+        if lang_code == "en":
+            lang_instruction = (
+                "Tulis semua teks (petunjuk, penjelasan, deskripsi_visual) dalam Bahasa Inggris."
+            )
+        elif lang_code == "min":
+            lang_instruction = (
+                "Jawaban berbahasa Minangkabau. Tulis petunjuk dan penjelasan dengan jelas dalam "
+                "Bahasa Indonesia (boleh menyertakan konteks Minangkabau), dan pertahankan deskripsi visual netral."
+            )
+        else:
+            lang_instruction = (
+                "Tulis semua teks (petunjuk, penjelasan, deskripsi_visual) dalam Bahasa Indonesia."
+            )
+        neutral_instruction = (
+            "Mode netral AKTIF: deskripsi_visual TIDAK BOLEH menyebut nama benda ikon atau jawaban, "
+            "pertahankan deskripsi bentuk/warna/posisi dari bahan yang diberikan."
+            if neutral_mode
+            else "Deskripsi visual menjelaskan elemen gambar tanpa membocorkan jawaban."
+        )
+
+        system_prompt = (
+            "Kamu adalah penulis teks soal untuk game 'Main Yuk! Kuis Tebak Gambar'. "
+            "Keluarkan HANYA JSON valid dengan format: "
+            '{"petunjuk": "...", "penjelasan": "...", "deskripsi_visual": "..."}. '
+            "Jangan memakai tanda pisah panjang (em-dash). Gunakan kalimat sederhana."
+        )
+        user_prompt = (
+            f"{lang_instruction}\n"
+            f"- Jawaban: {jawaban_utama}\n"
+            f"- Susunan rebus terverifikasi kode (JANGAN ubah aturan huruf): {json.dumps(rebus, ensure_ascii=False)}\n"
+            f"- Bahan deskripsi visual: {deskripsi_bahan}\n"
+            f"- Bahan penjelasan langkah: {penjelasan_bahan}\n"
+            f"- Aturan petunjuk: jelaskan arti atau gambaran jawaban secara singkat. "
+            f"DILARANG memuat kata apa pun dari jawaban (terutama kata 4 huruf atau lebih).\n"
+            f"- {neutral_instruction}\n"
+            f"- Catatan editor: {catatan or '-'}\n"
+            "Kembalikan JSON valid."
+        )
+
+        ctx = {
+            "task": "write_question_texts",
+            "jawaban_utama": jawaban_utama,
+            "rebus": rebus,
+            "deskripsi_bahan": deskripsi_bahan,
+            "penjelasan_bahan": penjelasan_bahan,
+            "bahasa": bahasa,
+            "neutral_mode": neutral_mode,
+            "catatan": catatan,
+        }
+        data = self._call_with_schema(system_prompt, user_prompt, TEXTS_SCHEMA, ctx)
+        return {
+            "petunjuk": strip_em_dash(str(data["petunjuk"]).strip()),
+            "penjelasan": strip_em_dash(str(data["penjelasan"]).strip()),
+            "deskripsi_visual": strip_em_dash(str(data["deskripsi_visual"]).strip()),
+        }
+
+    def write_question_texts_batch(
+        self,
+        *,
+        items: list[dict[str, Any]],
+        bahasa: str = "id",
+        neutral_mode: bool = True,
+        catatan: str = "",
+    ) -> dict[int, dict[str, str]]:
+        """Tulis petunjuk, penjelasan, dan deskripsi visual untuk sekumpulan soal dalam 1 panggilan LLM.
+
+        Menghemat kuota RPM Free Tier Gemini dan mempercepat generate 20 soal (2 bab).
+        Mengembalikan mapping `{urutan: {petunjuk, penjelasan, deskripsi_visual}}`.
+        """
+        if not items:
+            return {}
+
+        lang_code = (bahasa or "id").lower()
+        if lang_code == "en":
+            lang_instruction = "Write all fields (petunjuk, penjelasan, deskripsi_visual) in English."
+        elif lang_code == "min":
+            lang_instruction = (
+                "Jawaban berbahasa Minangkabau. Tulis petunjuk dan penjelasan dalam Bahasa Indonesia "
+                "yang menjelaskan makna kata Minangkabau tersebut tanpa membocorkan jawabannya."
+            )
+        else:
+            lang_instruction = "Tulis semua teks (petunjuk, penjelasan, deskripsi_visual) dalam Bahasa Indonesia."
+
+        neutral_instruction = (
+            "Mode netral AKTIF: deskripsi_visual TIDAK BOLEH menyebut nama benda ikon atau jawaban; "
+            "pertahankan bahan deskripsi netral yang diberikan."
+            if neutral_mode
+            else "Deskripsi visual menjelaskan gambar tanpa membocorkan jawaban."
+        )
+
+        system_prompt = (
+            "Kamu adalah penulis teks soal untuk game 'Main Yuk! Kuis Tebak Gambar'. "
+            "Keluarkan HANYA JSON valid dengan format: "
+            '{"items": [{"urutan": 1, "petunjuk": "...", "penjelasan": "...", "deskripsi_visual": "..."}]}. '
+            "Jangan memakai tanda pisah panjang (em-dash). Gunakan kalimat sederhana."
+        )
+        compact_items = [
+            {
+                "urutan": it["urutan"],
+                "jawaban_utama": it["jawaban_utama"],
+                "rebus": it.get("rebus") or [],
+                "deskripsi_bahan": it.get("deskripsi_bahan") or "",
+                "penjelasan_bahan": it.get("penjelasan_bahan") or "",
+            }
+            for it in items
+        ]
+        user_prompt = (
+            f"{lang_instruction}\n"
+            f"- {neutral_instruction}\n"
+            f"- Aturan petunjuk: jelaskan arti atau gambaran jawaban secara singkat. "
+            f"DILARANG keras memuat potongan kata berhuruf 4 atau lebih dari jawaban_utama!\n"
+            f"- Jangan mengubah aturan huruf rebus pada penjelasan_bahan.\n"
+            f"- Catatan editor: {catatan or '-'}\n"
+            f"- Daftar soal ({len(compact_items)} item):\n"
+            f"{json.dumps(compact_items, ensure_ascii=False)}\n"
+            "Kembalikan JSON valid dengan jumlah item yang sama."
+        )
+
+        ctx = {
+            "task": "write_question_texts_batch",
+            "items": compact_items,
+            "bahasa": bahasa,
+            "neutral_mode": neutral_mode,
+            "catatan": catatan,
+        }
+        data = self._call_with_schema(system_prompt, user_prompt, BATCH_TEXTS_SCHEMA, ctx)
+        out: dict[int, dict[str, str]] = {}
+        for entry in data.get("items") or []:
+            urutan = int(entry["urutan"])
+            out[urutan] = {
+                "petunjuk": strip_em_dash(str(entry["petunjuk"]).strip()),
+                "penjelasan": strip_em_dash(str(entry["penjelasan"]).strip()),
+                "deskripsi_visual": strip_em_dash(str(entry["deskripsi_visual"]).strip()),
+            }
+        return out
+
+    def repair_leaked_hints(
+        self,
+        *,
+        leaked_items: list[dict[str, Any]],
+        bahasa: str = "id",
+    ) -> dict[int, str]:
+        """Tulis ulang petunjuk untuk draf yang terdeteksi membocorkan kata jawaban."""
+        if not leaked_items:
+            return {}
+
+        lang_code = (bahasa or "id").lower()
+        lang_instruction = (
+            "Write each rewritten hint in English."
+            if lang_code == "en"
+            else "Tulis setiap petunjuk baru dalam Bahasa Indonesia yang singkat dan alami."
+        )
+
+        system_prompt = (
+            "Kamu memperbaiki petunjuk soal kuis tebak gambar yang membocorkan jawaban. "
+            "Keluarkan HANYA JSON valid: "
+            '{"items": [{"urutan": 1, "petunjuk": "..."}]}. '
+            "ATURAN KERAS: petunjuk baru TIDAK BOLEH mengandung satupun potongan kata dari `kata_terlarang` "
+            "(termasuk sebagai bagian dari kata berimbuhan, misalnya jika LOMPAT dilarang maka 'melompat' juga DILARANG). "
+            "Gunakan sinonim, deskripsi sifat, atau perumpamaan. Jangan memakai tanda pisah panjang."
+        )
+        user_prompt = (
+            f"{lang_instruction}\n"
+            f"Perbaiki daftar petunjuk berikut agar 100% bebas dari kata_terlarang:\n"
+            f"{json.dumps(leaked_items, ensure_ascii=False)}\n"
+            "Kembalikan JSON valid."
+        )
+        ctx = {
+            "task": "repair_leaked_hints",
+            "items": leaked_items,
+            "bahasa": bahasa,
+        }
+        data = self._call_with_schema(
+            system_prompt, user_prompt, REPAIR_HINTS_SCHEMA, ctx
+        )
+        return {
+            int(entry["urutan"]): strip_em_dash(str(entry["petunjuk"]).strip())
+            for entry in (data.get("items") or [])
+        }

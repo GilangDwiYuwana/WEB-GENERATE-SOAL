@@ -1,0 +1,295 @@
+"""Endpoint pengelolaan draf (/api/drafts)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from flask import Blueprint, current_app, jsonify, request, send_file
+from flask_jwt_extended import jwt_required
+
+from backend.core.difficulty import sort_by_difficulty_and_order
+from backend.core.normalizer import normalize_for_comparison, slugify_filename
+from backend.core.text_builder import (
+    build_explanation,
+    build_neutral_visual_description,
+)
+from backend.extensions import db
+from backend.models import Draft, GenerationJob
+from backend.services.generator_service import (
+    cycle_draft_background,
+    get_runtime_settings,
+    load_icon_catalog,
+    regenerate_single_draft,
+    render_draft_image_if_eligible,
+    revalidate_job_drafts,
+)
+from backend.services.llm import LLMError, get_llm_provider
+
+drafts_bp = Blueprint("drafts", __name__, url_prefix="/api/drafts")
+
+
+@drafts_bp.get("")
+@jwt_required()
+def list_drafts():
+    job_id = request.args.get("job_id", type=int)
+    query = Draft.query
+    allowed_levels = None
+
+    if job_id is not None:
+        job = db.session.get(GenerationJob, job_id)
+        if not job:
+            return jsonify({"error": "Job tidak ditemukan."}), 404
+        query = query.filter_by(job_id=job_id)
+        if job.paket:
+            allowed_levels = job.paket.kesulitan_diizinkan
+
+    drafts = query.order_by(Draft.urutan).all()
+    items = [d.to_dict() for d in drafts]
+
+    if request.args.get("sort_by_difficulty", "true").lower() == "true":
+        items = sort_by_difficulty_and_order(items, allowed_levels=allowed_levels)
+
+    return jsonify({"drafts": items}), 200
+
+
+@drafts_bp.patch("/<int:draft_id>")
+@jwt_required()
+def update_draft(draft_id: int):
+    draft = db.session.get(Draft, draft_id)
+    if not draft:
+        return jsonify({"error": "Draf tidak ditemukan."}), 404
+
+    data = request.get_json(silent=True) or {}
+
+    if "jawaban_utama" in data:
+        draft.jawaban_utama = str(data["jawaban_utama"]).strip()
+
+    if "deskripsi_visual" in data:
+        draft.deskripsi_visual = str(data["deskripsi_visual"]).strip()
+
+    if "petunjuk" in data:
+        draft.petunjuk = str(data["petunjuk"]).strip()
+
+    if "penjelasan" in data:
+        draft.penjelasan = str(data["penjelasan"]).strip()
+
+    if "varian_jawaban" in data:
+        raw_var = data["varian_jawaban"]
+        if isinstance(raw_var, str):
+            draft.varian_jawaban = [
+                line.strip() for line in raw_var.splitlines() if line.strip()
+            ]
+        elif isinstance(raw_var, list):
+            draft.varian_jawaban = [
+                str(v).strip() for v in raw_var if str(v).strip()
+            ]
+
+    if "kesulitan" in data and data["kesulitan"]:
+        draft.kesulitan = str(data["kesulitan"]).strip()
+        draft.kesulitan_manual = True
+
+    need_rerender = False
+
+    if "warna_latar" in data and data["warna_latar"]:
+        draft.warna_latar = str(data["warna_latar"]).strip().upper()
+        need_rerender = True
+
+    if "rebus" in data and isinstance(data["rebus"], list):
+        _, icons_by_id = load_icon_catalog()
+        icons_by_hex = {
+            str(ic.get("kode_hex", "")).strip().lower(): ic
+            for ic in icons_by_id.values()
+        }
+        normalized_rebus = []
+        for item in data["rebus"]:
+            tipe = str(item.get("tipe", "")).strip().lower()
+            if tipe == "huruf":
+                teks = normalize_for_comparison(str(item.get("teks", "")))
+                normalized_rebus.append({"tipe": "huruf", "teks": teks})
+            else:
+                kode_hex = str(item.get("kode_hex", "")).strip().lower()
+                ikon_id = item.get("ikon_id")
+                icon_meta = (
+                    icons_by_hex.get(kode_hex)
+                    or (icons_by_id.get(ikon_id) if ikon_id is not None else None)
+                    or {}
+                )
+                if not kode_hex and icon_meta:
+                    kode_hex = str(icon_meta.get("kode_hex", "")).strip().lower()
+                if ikon_id is None and icon_meta:
+                    ikon_id = icon_meta.get("id")
+                kata = normalize_for_comparison(
+                    str(
+                        item.get("kata")
+                        or icon_meta.get("kata_utama")
+                        or icon_meta.get("nama_id")
+                        or ""
+                    )
+                )
+                coret_raw = item.get("coret")
+                coret = (
+                    normalize_for_comparison(str(coret_raw))
+                    if coret_raw is not None and str(coret_raw).strip()
+                    else None
+                )
+                normalized_rebus.append(
+                    {
+                        "tipe": "ikon",
+                        "kode_hex": kode_hex,
+                        "kata": kata,
+                        "coret": coret,
+                        "ikon_id": ikon_id,
+                    }
+                )
+        draft.rebus = normalized_rebus
+        need_rerender = True
+        if normalized_rebus and draft.gambar_status == "butuh_susunan_manual":
+            draft.gambar_status = "otomatis"
+
+        if data.get("auto_build_texts"):
+            runtime_settings = get_runtime_settings()
+            lang = draft.job.bahasa if draft.job else "id"
+            draft.deskripsi_visual = build_neutral_visual_description(
+                normalized_rebus,
+                icons_by_id=icons_by_id,
+                icons_by_hex=icons_by_hex,
+                language=lang,
+                neutral_mode=runtime_settings["mode_netral"],
+            )
+            draft.penjelasan = build_explanation(
+                normalized_rebus,
+                draft.jawaban_utama,
+                icons_by_id=icons_by_id,
+                icons_by_hex=icons_by_hex,
+                language=lang,
+            )
+
+    if need_rerender:
+        render_draft_image_if_eligible(draft)
+
+    db.session.commit()
+
+    # Jalankan validator ulang dan hitung ulang skor kesulitan
+    summary = revalidate_job_drafts(draft.job, reassign_difficulty=False)
+    db.session.refresh(draft)
+
+    # Jika soal yang sudah disetujui menjadi gagal validasi setelah diedit, kembalikan ke status draf
+    if draft.status == "disetujui" and not draft.validasi.get("bisa_disetujui", False):
+        draft.status = "draf"
+        db.session.commit()
+
+    return jsonify({"draft": draft.to_dict(), "ringkasan": summary}), 200
+
+
+@drafts_bp.post("/<int:draft_id>/regenerate")
+@jwt_required()
+def regenerate_draft(draft_id: int):
+    draft = db.session.get(Draft, draft_id)
+    if not draft:
+        return jsonify({"error": "Draf tidak ditemukan."}), 404
+
+    data = request.get_json(silent=True) or {}
+    catatan_tambahan = str(data.get("catatan", "") or "")
+
+    try:
+        llm = get_llm_provider(current_app.config)
+        updated, summary = regenerate_single_draft(
+            draft, llm=llm, catatan_tambahan=catatan_tambahan
+        )
+    except LLMError as exc:
+        return jsonify({"error": f"Gagal membuat ulang soal: {exc}"}), 502
+
+    return jsonify({"draft": updated.to_dict(), "ringkasan": summary}), 200
+
+
+@drafts_bp.post("/<int:draft_id>/approve")
+@jwt_required()
+def approve_draft(draft_id: int):
+    draft = db.session.get(Draft, draft_id)
+    if not draft:
+        return jsonify({"error": "Draf tidak ditemukan."}), 404
+
+    # Pastikan validasi terbaru dijalankan sebelum persetujuan
+    summary = revalidate_job_drafts(draft.job, reassign_difficulty=False)
+    db.session.refresh(draft)
+
+    if not draft.validasi.get("bisa_disetujui", False):
+        return (
+            jsonify(
+                {
+                    "error": "Soal yang gagal validasi tidak dapat disetujui.",
+                    "validasi": draft.validasi,
+                }
+            ),
+            400,
+        )
+
+    draft.status = "disetujui"
+    db.session.commit()
+    summary = revalidate_job_drafts(draft.job, reassign_difficulty=False)
+    return jsonify({"draft": draft.to_dict(), "ringkasan": summary}), 200
+
+
+@drafts_bp.post("/<int:draft_id>/reject")
+@jwt_required()
+def reject_draft(draft_id: int):
+    draft = db.session.get(Draft, draft_id)
+    if not draft:
+        return jsonify({"error": "Draf tidak ditemukan."}), 404
+
+    draft.status = "ditolak"
+    db.session.commit()
+    summary = revalidate_job_drafts(draft.job, reassign_difficulty=False)
+    return jsonify({"draft": draft.to_dict(), "ringkasan": summary}), 200
+
+
+@drafts_bp.get("/<int:draft_id>/image")
+@jwt_required()
+def get_draft_image(draft_id: int):
+    """Sajikan atau unduh gambar PNG kartu soal 1100x520 untuk satu draf."""
+    draft = db.session.get(Draft, draft_id)
+    if not draft:
+        return jsonify({"error": "Draf tidak ditemukan."}), 404
+
+    img_path = Path(draft.gambar_path) if draft.gambar_path else None
+    if not img_path or not img_path.exists():
+        rendered = render_draft_image_if_eligible(draft)
+        if rendered:
+            db.session.commit()
+            img_path = rendered
+
+    if not img_path or not img_path.exists():
+        return jsonify({"error": "Gambar kartu soal belum tersedia untuk draf ini."}), 404
+
+    download = str(request.args.get("download", "0")).lower() in ("1", "true", "yes")
+    download_name = slugify_filename(draft.jawaban_utama or f"soal_{draft.id}")
+    resp = send_file(
+        img_path,
+        mimetype="image/png",
+        as_attachment=download,
+        download_name=download_name,
+    )
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@drafts_bp.post("/<int:draft_id>/change-bg")
+@jwt_required()
+def change_draft_background(draft_id: int):
+    """Ganti warna latar pastel kartu soal dan render ulang PNG."""
+    draft = db.session.get(Draft, draft_id)
+    if not draft:
+        return jsonify({"error": "Draf tidak ditemukan."}), 404
+
+    data = request.get_json(silent=True) or {}
+    requested_color = data.get("warna_latar")
+    updated, next_color = cycle_draft_background(draft, requested_color=requested_color)
+    return (
+        jsonify(
+            {
+                "draft": updated.to_dict(),
+                "warna_latar": next_color,
+            }
+        ),
+        200,
+    )
