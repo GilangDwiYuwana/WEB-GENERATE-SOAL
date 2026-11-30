@@ -1,0 +1,171 @@
+[
+  {
+    "jawaban_utama": "BUNGA KAMBOJA",
+    "deskripsi_visual": "Di kiri atas ada kelopak merah berkelopak lima dengan pusat kecil di tengah. Di kanan atas ada hewan berkaki empat berwarna krem bertanduk melengkung dan berjenggot tipis dengan balon ucapan berisi huruf ING yang dicoret. Di bawah ada tulisan OJA.",
+    "kesulitan": "Sedang",
+    "varian_jawaban": [],
+    "petunjuk": "Tanaman hias harum berkelopak putih kekuningan yang sering tumbuh di taman.",
+    "penjelasan": "Gambar bunga adalah BUNGA. Gambar kambing adalah KAMBING; huruf ING dicoret menjadi KAMB. Ditambah huruf OJA. Digabung: BUNGA KAMBOJA.",
+    "gambar": "bunga_kamboja.png",
+    "rebus": [
+      {
+        "tipe": "ikon",
+        "kode_hex": "1f338",
+        "kata": "BUNGA",
+        "coret": null
+      },
+      {
+        "tipe": "ikon",
+        "kode_hex": "1f410",
+        "kata": "KAMBING",
+        "coret": "ING"
+      },
+      {
+        "tipe": "huruf",
+        "teks": "OJA"
+      }
+    ],
+    "validasi": {
+      "huruf": 12,
+      "kata": 2,
+      "duplikat": false,
+      "bocor": false
+    }
+  },
+  {
+    "jawaban_utama": "KUCING BURUK",
+    "deskripsi_visual": "Di kiri atas ada wajah hewan kuning bertelinga segitiga dengan kumis tipis di pipinya. Di kanan atas ada makhluk kecil berbulu merah dengan paruh kuning pendek dengan balon ucapan berisi huruf NG yang dicoret. Di bawah ada tulisan K.",
+    "kesulitan": "Mudah",
+    "varian_jawaban": [],
+    "petunjuk": "Hewan peliharaan berbulu yang tampak lusuh dan kurang terawat.",
+    "penjelasan": "Gambar kucing adalah KUCING. Gambar burung adalah BURUNG; huruf NG dicoret menjadi BURU. Ditambah huruf K. Digabung: KUCING BURUK.",
+    "gambar": "kucing_buruk.png",
+    "rebus": [
+      {
+        "tipe": "ikon",
+        "kode_hex": "1f431",
+        "kata": "KUCING",
+        "coret": null
+      },
+      {
+        "tipe": "ikon",
+        "kode_hex": "1f426",
+        "kata": "BURUNG",
+        "coret": "NG"
+      },
+      {
+        "tipe": "huruf",
+        "teks": "K"
+      }
+    ],
+    "validasi": {
+      "huruf": 11,
+      "kata": 2,
+      "duplikat": false,
+      "bocor": false
+    }
+  },
+  {
+    "jawaban_utama": "NASI BUBUR",
+    "deskripsi_visual": "Di kiri atas ada mangkuk biru berisi gundukan butiran putih bersih. Di kanan atas ada benda persegi panjang merah bersampul tebal dengan sisi berlapis dengan balon ucapan berisi huruf KU yang dicoret. Di bawah ada tulisan BUR.",
+    "kesulitan": "Mudah",
+    "varian_jawaban": [],
+    "petunjuk": "Hidangan sarapan berbahan beras yang dimasak hingga sangat lembut.",
+    "penjelasan": "Gambar nasi adalah NASI. Gambar buku adalah BUKU; huruf KU dicoret menjadi BU. Ditambah huruf BUR. Digabung: NASI BUBUR.",
+    "gambar": "nasi_bubur.png",
+    "rebus": [
+      {
+        "tipe": "ikon",
+        "kode_hex": "1f35a",
+        "kata": "NASI",
+        "coret": null
+      },
+      {
+        "tipe": "ikon",
+        "kode_hex": "1f4d5",
+        "kata": "BUKU",
+        "coret": "KU"
+      },
+      {
+        "tipe": "huruf",
+        "teks": "BUR"
+      }
+    ],
+    "validasi": {
+      "huruf": 9,
+      "kata": 2,
+      "duplikat": false,
+      "bocor": false
+    }
+  },
+  {
+    "jawaban_utama": "NASI JADI",
+    "deskripsi_visual": "Di kiri atas ada makhluk hijau bersisik berekor panjang berlekuk dengan cakar kecil dengan balon ucapan berisi huruf GA yang dicoret. Di kanan atas ada tulisan SI. Di kiri bawah ada bentuk kuning dengan satu tonjolan panjang menunjuk ke atas, sisanya menggenggam dengan balon ucapan berisi huruf RI yang dicoret. Di kanan bawah ada tulisan DI.",
+    "kesulitan": "Sulit",
+    "varian_jawaban": [],
+    "petunjuk": "Makanan pokok hangat yang sudah selesai ditanak dan siap disantap.",
+    "penjelasan": "Gambar naga adalah NAGA; huruf GA dicoret menjadi NA. Ditambah huruf SI. Gambar jari adalah JARI; huruf RI dicoret menjadi JA. Ditambah huruf DI. Digabung: NASI JADI.",
+    "gambar": "nasi_jadi.png",
+    "rebus": [
+      {
+        "tipe": "ikon",
+        "kode_hex": "1f409",
+        "kata": "NAGA",
+        "coret": "GA"
+      },
+      {
+        "tipe": "huruf",
+        "teks": "SI"
+      },
+      {
+        "tipe": "ikon",
+        "kode_hex": "1f446",
+        "kata": "JARI",
+        "coret": "RI"
+      },
+      {
+        "tipe": "huruf",
+        "teks": "DI"
+      }
+    ],
+    "validasi": {
+      "huruf": 8,
+      "kata": 2,
+      "duplikat": false,
+      "bocor": false
+    }
+  },
+  {
+    "jawaban_utama": "KATAK TEGUH",
+    "deskripsi_visual": "Di kiri atas ada wajah hewan hijau bermata bulat menonjol di atas dengan mulut lebar. Di kanan atas ada benda oval berwarna krem pucat dengan balon ucapan berisi huruf LUR yang dicoret. Di bawah ada tulisan GUH.",
+    "kesulitan": "Sedang",
+    "varian_jawaban": [],
+    "petunjuk": "Amfibi hijau kecil yang tetap kokoh bertahan meski hujan deras.",
+    "penjelasan": "Gambar katak adalah KATAK. Gambar telur adalah TELUR; huruf LUR dicoret menjadi TE. Ditambah huruf GUH. Digabung: KATAK TEGUH.",
+    "gambar": "katak_teguh.png",
+    "rebus": [
+      {
+        "tipe": "ikon",
+        "kode_hex": "1f438",
+        "kata": "KATAK",
+        "coret": null
+      },
+      {
+        "tipe": "ikon",
+        "kode_hex": "1f95a",
+        "kata": "TELUR",
+        "coret": "LUR"
+      },
+      {
+        "tipe": "huruf",
+        "teks": "GUH"
+      }
+    ],
+    "validasi": {
+      "huruf": 10,
+      "kata": 2,
+      "duplikat": false,
+      "bocor": false
+    }
+  }
+]
