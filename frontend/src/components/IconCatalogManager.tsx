@@ -1,0 +1,470 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import { Edit2, Plus, Save, Search, Trash2, X } from "lucide-react";
+import {
+  ApiError,
+  createIcon,
+  deleteIcon,
+  updateIcon,
+} from "@/lib/api";
+import { twemojiSvgUrl } from "@/lib/composition";
+import type { IconItem } from "@/lib/types";
+
+interface IconCatalogManagerProps {
+  icons: IconItem[];
+  onChanged: () => Promise<void>;
+  onFeedback: (type: "success" | "error", msg: string) => void;
+}
+
+const EMPTY_FORM = {
+  kode_hex: "",
+  nama_id: "",
+  kata_utama: "",
+  ambigu: false,
+  sinonim: "",
+  nama_en: "",
+  deskripsi_netral: "",
+  deskripsi_netral_en: "",
+  tag: "benda",
+};
+
+export function IconCatalogManager({
+  icons,
+  onChanged,
+  onFeedback,
+}: IconCatalogManagerProps) {
+  const [search, setSearch] = useState("");
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [saving, setSaving] = useState(false);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return icons;
+    return icons.filter((ic) => {
+      const hay = [
+        ic.kode_hex,
+        ic.nama_id,
+        ic.nama_en,
+        ic.deskripsi_netral,
+        ...ic.sinonim,
+        ...ic.tag,
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [icons, search]);
+
+  function startEdit(icon: IconItem) {
+    setEditingId(icon.id);
+    setShowAddForm(true);
+    setForm({
+      kode_hex: icon.kode_hex,
+      nama_id: icon.nama_id,
+      kata_utama: icon.kata_utama || icon.nama_id,
+      ambigu: Boolean(icon.ambigu),
+      sinonim: (icon.sinonim || []).join(", "),
+      nama_en: icon.nama_en || "",
+      deskripsi_netral: icon.deskripsi_netral,
+      deskripsi_netral_en: icon.deskripsi_netral_en || "",
+      tag: (icon.tag || []).join(", "),
+    });
+  }
+
+  function resetForm() {
+    setEditingId(null);
+    setShowAddForm(false);
+    setForm(EMPTY_FORM);
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const payload = {
+        kode_hex: form.kode_hex.trim().toLowerCase(),
+        nama_id: form.nama_id.trim().toLowerCase(),
+        kata_utama: (form.kata_utama || form.nama_id).trim().toLowerCase(),
+        ambigu: Boolean(form.ambigu),
+        sinonim: form.sinonim
+          .split(",")
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean),
+        nama_en: form.nama_en.trim().toLowerCase(),
+        deskripsi_netral: form.deskripsi_netral.trim(),
+        deskripsi_netral_en: form.deskripsi_netral_en.trim(),
+        tag: form.tag
+          .split(",")
+          .map((t) => t.trim().toLowerCase())
+          .filter(Boolean),
+      };
+
+      if (editingId) {
+        await updateIcon(editingId, payload);
+        onFeedback("success", `Ikon "${payload.nama_id}" berhasil diperbarui.`);
+      } else {
+        await createIcon(payload);
+        onFeedback("success", `Ikon "${payload.nama_id}" berhasil ditambahkan.`);
+      }
+      resetForm();
+      await onChanged();
+    } catch (err) {
+      onFeedback(
+        "error",
+        err instanceof ApiError ? err.message : "Gagal menyimpan data ikon."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete(icon: IconItem) {
+    setSaving(true);
+    try {
+      await deleteIcon(icon.id);
+      onFeedback("success", `Ikon "${icon.nama_id}" dihapus.`);
+      await onChanged();
+    } catch (err) {
+      onFeedback(
+        "error",
+        err instanceof ApiError ? err.message : "Gagal menghapus ikon."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative flex-1 min-w-[240px] max-w-md">
+          <Search
+            className="h-4 w-4 text-slate-400 absolute left-3 top-3"
+            aria-hidden="true"
+          />
+          <label htmlFor="cari-ikon" className="sr-only">
+            Cari ikon berdasarkan nama, sinonim, kode hex, atau tag
+          </label>
+          <input
+            id="cari-ikon"
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari ikon (nama, sinonim, kode hex, tag)..."
+            className="w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (showAddForm) {
+              resetForm();
+            } else {
+              setEditingId(null);
+              setForm(EMPTY_FORM);
+              setShowAddForm(true);
+            }
+          }}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-brand-navy px-4 py-2 text-sm font-semibold text-white hover:bg-brand-navy-dark"
+        >
+          {showAddForm ? (
+            <>
+              <X className="h-4 w-4" aria-hidden="true" />
+              <span>Tutup Formulir</span>
+            </>
+          ) : (
+            <>
+              <Plus className="h-4 w-4 text-brand-green" aria-hidden="true" />
+              <span>Tambah Ikon Baru</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      {showAddForm && (
+        <form
+          onSubmit={handleSubmit}
+          className="rounded-xl border border-brand-navy/30 bg-brand-navy-light/40 p-5 space-y-4"
+        >
+          <h3 className="text-sm font-bold text-brand-navy">
+            {editingId ? "Edit Ikon Katalog" : "Tambah Ikon Twemoji Baru"}
+          </h3>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label
+                htmlFor="icon-hex"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Kode Hex Twemoji *
+              </label>
+              <input
+                id="icon-hex"
+                type="text"
+                value={form.kode_hex}
+                onChange={(e) => setForm({ ...form, kode_hex: e.target.value })}
+                placeholder="Contoh: 1f9e9"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                required
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="icon-nama-id"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Kata Utama (Indonesia) *
+              </label>
+              <input
+                id="icon-nama-id"
+                type="text"
+                value={form.nama_id}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    nama_id: e.target.value,
+                    kata_utama: e.target.value,
+                  })
+                }
+                placeholder="Contoh: bunga"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                required
+              />
+            </div>
+
+            <div className="flex items-end pb-2">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.ambigu}
+                  onChange={(e) => setForm({ ...form, ambigu: e.target.checked })}
+                  className="rounded border-slate-300 text-brand-navy"
+                />
+                <span>Ikon ambigu (hanya untuk Sulit)</span>
+              </label>
+            </div>
+
+            <div>
+              <label
+                htmlFor="icon-sinonim"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Sinonim (pisahkan koma)
+              </label>
+              <input
+                id="icon-sinonim"
+                type="text"
+                value={form.sinonim}
+                onChange={(e) => setForm({ ...form, sinonim: e.target.value })}
+                placeholder="jam, waktu"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="icon-tag"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Tag (pisahkan koma)
+              </label>
+              <input
+                id="icon-tag"
+                type="text"
+                value={form.tag}
+                onChange={(e) => setForm({ ...form, tag: e.target.value })}
+                placeholder="hewan, populer, simbol"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="icon-desc-id"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Deskripsi Netral (ID) — tanpa menyebut nama benda *
+              </label>
+              <textarea
+                id="icon-desc-id"
+                rows={2}
+                value={form.deskripsi_netral}
+                onChange={(e) =>
+                  setForm({ ...form, deskripsi_netral: e.target.value })
+                }
+                placeholder="Jelaskan bentuk, warna, dan bagian tanpa menyebut nama bendanya."
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                required
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="icon-nama-en"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Nama Inggris
+              </label>
+              <input
+                id="icon-nama-en"
+                type="text"
+                value={form.nama_en}
+                onChange={(e) => setForm({ ...form, nama_en: e.target.value })}
+                placeholder="hourglass"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="icon-desc-en"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Deskripsi Netral (EN)
+              </label>
+              <textarea
+                id="icon-desc-en"
+                rows={2}
+                value={form.deskripsi_netral_en}
+                onChange={(e) =>
+                  setForm({ ...form, deskripsi_netral_en: e.target.value })
+                }
+                placeholder="Neutral visual description in English"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={resetForm}
+              className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-green-dark px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+            >
+              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{saving ? "Menyimpan..." : "Simpan Ikon"}</span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+        <span>
+          Menampilkan <strong>{filtered.length}</strong> dari{" "}
+          <strong>{icons.length}</strong> ikon.
+        </span>
+        <span>
+          Sumber ikon: <strong>Twemoji</strong> (lisensi{" "}
+          <a
+            href="https://creativecommons.org/licenses/by/4.0/"
+            target="_blank"
+            rel="noreferrer"
+            className="text-brand-navy underline"
+          >
+            CC-BY 4.0
+          </a>
+          ).
+        </span>
+      </div>
+
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <table className="min-w-full text-left text-xs sm:text-sm">
+          <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
+            <tr>
+              <th scope="col" className="px-3 py-2.5">Ikon</th>
+              <th scope="col" className="px-3 py-2.5">Nama &amp; Sinonim</th>
+              <th scope="col" className="px-3 py-2.5">Deskripsi Netral</th>
+              <th scope="col" className="px-3 py-2.5">Tag</th>
+              <th scope="col" className="px-3 py-2.5 text-right">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {filtered.map((ic) => (
+              <tr key={ic.id} className="hover:bg-slate-50/70">
+                <td className="px-3 py-2.5 whitespace-nowrap">
+                  <div className="flex items-center gap-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={twemojiSvgUrl(ic.kode_hex) || ""}
+                      alt={ic.nama_id}
+                      className="h-7 w-7 object-contain"
+                      loading="lazy"
+                    />
+                    <code className="text-[11px] text-slate-500">
+                      {ic.kode_hex}
+                    </code>
+                  </div>
+                </td>
+                <td className="px-3 py-2.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-brand-ink">
+                      {ic.kata_utama || ic.nama_id}
+                    </span>
+                    {ic.ambigu && (
+                      <span className="rounded bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                        Ambigu
+                      </span>
+                    )}
+                  </div>
+                  {ic.sinonim.length > 0 && (
+                    <div className="text-xs text-slate-500">
+                      Sinonim: {ic.sinonim.join(", ")}
+                    </div>
+                  )}
+                </td>
+                <td className="px-3 py-2.5 text-xs text-slate-700 max-w-md">
+                  {ic.deskripsi_netral}
+                </td>
+                <td className="px-3 py-2.5">
+                  <div className="flex flex-wrap gap-1">
+                    {ic.tag.map((t) => (
+                      <span
+                        key={t}
+                        className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-700"
+                      >
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                </td>
+                <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => startEdit(ic)}
+                      aria-label={`Edit ikon ${ic.nama_id}`}
+                      className="rounded-md border border-slate-200 p-1.5 text-brand-navy hover:bg-brand-navy-light"
+                    >
+                      <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleDelete(ic)}
+                      aria-label={`Hapus ikon ${ic.nama_id}`}
+                      className="rounded-md border border-rose-200 p-1.5 text-rose-700 hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

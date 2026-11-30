@@ -1,0 +1,327 @@
+import type {
+  DraftItem,
+  ExistingQuestionItem,
+  GenerationJob,
+  IconItem,
+  JobSummary,
+  PackageItem,
+  RebusItem,
+  RuntimeSettings,
+  User,
+} from "./types";
+
+export class ApiError extends Error {
+  status: number;
+  details?: unknown;
+
+  constructor(message: string, status: number, details?: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.details = details;
+  }
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    credentials: "same-origin",
+    headers: {
+      Accept: "application/json",
+      ...(init?.body && !(init.body instanceof FormData)
+        ? { "Content-Type": "application/json" }
+        : {}),
+      ...(init?.headers || {}),
+    },
+  });
+
+  if (res.status === 401 && typeof window !== "undefined") {
+    if (!window.location.pathname.startsWith("/login")) {
+      window.location.href = "/login";
+    }
+  }
+
+  let data: Record<string, unknown> | null = null;
+  try {
+    data = (await res.json()) as Record<string, unknown>;
+  } catch {
+    data = null;
+  }
+
+  if (!res.ok) {
+    const msg =
+      (data && typeof data.error === "string" && data.error) ||
+      (data && typeof data.msg === "string" && data.msg) ||
+      `Permintaan gagal (HTTP ${res.status}).`;
+    throw new ApiError(msg, res.status, data);
+  }
+
+  return data as T;
+}
+
+// --- Autentikasi (Cookie HttpOnly via Next.js Route Handlers) ---
+export function loginSession(username: string, password: string) {
+  return requestJson<{ user: User }>("/api/session/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export function logoutSession() {
+  return requestJson<{ status: string }>("/api/session/logout", {
+    method: "POST",
+  });
+}
+
+export function fetchCurrentUser() {
+  return requestJson<{ user: User }>("/api/session/me");
+}
+
+// --- Paket ---
+export function fetchPackages() {
+  return requestJson<{ packages: PackageItem[] }>("/api/backend/packages");
+}
+
+// --- Generate & Jobs ---
+export function createGenerationJob(payload: {
+  paket_id: number;
+  tema: string;
+  nama_volume?: string;
+  jumlah: number;
+  jumlah_bab?: number;
+  catatan: string;
+  bahasa: string;
+  komposisi?: Record<string, number>;
+}) {
+  return requestJson<{ job: GenerationJob; ringkasan: JobSummary }>(
+    "/api/backend/generate",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function fetchJobs() {
+  return requestJson<{ jobs: GenerationJob[] }>("/api/backend/jobs");
+}
+
+export function fetchJobDetail(jobId: number | string) {
+  return requestJson<{ job: GenerationJob; ringkasan: JobSummary }>(
+    `/api/backend/jobs/${jobId}`
+  );
+}
+
+export async function downloadJobExport(
+  jobId: number | string,
+  format: "json" | "csv" | "zip_json" | "zip_csv"
+): Promise<{ filename: string }> {
+  const res = await fetch(
+    `/api/backend/jobs/${jobId}/export?format=${format}`,
+    {
+      credentials: "same-origin",
+    }
+  );
+  if (!res.ok) {
+    let msg = `Gagal mengunduh ekspor ${format.toUpperCase()}.`;
+    try {
+      const err = (await res.json()) as { error?: string };
+      if (err.error) msg = err.error;
+    } catch {
+      // abaikan
+    }
+    throw new ApiError(msg, res.status);
+  }
+
+  const blob = await res.blob();
+  const filename =
+    format === "zip_json"
+      ? `job_${jobId}_approved_json.zip`
+      : format === "zip_csv"
+        ? `job_${jobId}_approved_csv.zip`
+        : `job_${jobId}_approved.${format}`;
+
+  if (typeof window !== "undefined") {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  return { filename };
+}
+
+export function changeDraftBackground(draftId: number, warnaLatar?: string) {
+  return requestJson<{ draft: DraftItem; warna_latar: string }>(
+    `/api/backend/drafts/${draftId}/change-bg`,
+    {
+      method: "POST",
+      body: JSON.stringify(warnaLatar ? { warna_latar: warnaLatar } : {}),
+    }
+  );
+}
+
+export async function downloadDraftImage(
+  draftId: number,
+  jawabanUtama: string
+): Promise<string> {
+  const res = await fetch(`/api/backend/drafts/${draftId}/image?download=1`, {
+    credentials: "same-origin",
+  });
+  if (!res.ok) {
+    throw new ApiError("Gagal mengunduh gambar PNG soal.", res.status);
+  }
+  const blob = await res.blob();
+  const slug =
+    jawabanUtama
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "") || `soal_${draftId}`;
+  const filename = `${slug}.png`;
+
+  if (typeof window !== "undefined") {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+  return filename;
+}
+
+export function sendJobToAdmin(jobId: number | string) {
+  return requestJson<{
+    status: string;
+    hasil_admin: Record<string, unknown>;
+    ditambahkan_ke_existing: number;
+  }>(`/api/backend/jobs/${jobId}/send-to-admin`, {
+    method: "POST",
+  });
+}
+
+// --- Draf ---
+export function updateDraft(
+  draftId: number,
+  payload: Partial<{
+    jawaban_utama: string;
+    deskripsi_visual: string;
+    petunjuk: string;
+    penjelasan: string;
+    varian_jawaban: string[];
+    kesulitan: string;
+    rebus: RebusItem[];
+    auto_build_texts: boolean;
+  }>
+) {
+  return requestJson<{ draft: DraftItem; ringkasan: JobSummary }>(
+    `/api/backend/drafts/${draftId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function approveDraft(draftId: number) {
+  return requestJson<{ draft: DraftItem; ringkasan: JobSummary }>(
+    `/api/backend/drafts/${draftId}/approve`,
+    { method: "POST" }
+  );
+}
+
+export function rejectDraft(draftId: number) {
+  return requestJson<{ draft: DraftItem; ringkasan: JobSummary }>(
+    `/api/backend/drafts/${draftId}/reject`,
+    { method: "POST" }
+  );
+}
+
+export function regenerateDraft(draftId: number, catatan?: string) {
+  return requestJson<{ draft: DraftItem; ringkasan: JobSummary }>(
+    `/api/backend/drafts/${draftId}/regenerate`,
+    {
+      method: "POST",
+      body: JSON.stringify({ catatan: catatan || "" }),
+    }
+  );
+}
+
+// --- Katalog Ikon ---
+export function fetchIcons(query?: string) {
+  const qs = query ? `?q=${encodeURIComponent(query)}` : "";
+  return requestJson<{ icons: IconItem[]; total: number }>(
+    `/api/backend/icons${qs}`
+  );
+}
+
+export function createIcon(payload: Omit<IconItem, "id">) {
+  return requestJson<IconItem>("/api/backend/icons", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateIcon(iconId: number, payload: Partial<Omit<IconItem, "id">>) {
+  return requestJson<IconItem>(`/api/backend/icons/${iconId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteIcon(iconId: number) {
+  return requestJson<{ status: string; id: number }>(
+    `/api/backend/icons/${iconId}`,
+    { method: "DELETE" }
+  );
+}
+
+// --- Pengaturan ---
+export function fetchSettings() {
+  return requestJson<{ settings: RuntimeSettings }>("/api/backend/settings");
+}
+
+export function updateSettings(payload: Partial<RuntimeSettings>) {
+  return requestJson<{ settings: RuntimeSettings }>("/api/backend/settings", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+// --- Soal Eksisting ---
+export function fetchExistingQuestions() {
+  return requestJson<{
+    existing_questions: ExistingQuestionItem[];
+    total: number;
+  }>("/api/backend/existing-questions");
+}
+
+export function importExistingQuestionsCsv(fileOrText: File | string, paketId?: number) {
+  if (typeof fileOrText === "string") {
+    return requestJson<{ status: string; diimpor: number; dilewati: number }>(
+      "/api/backend/existing-questions/import",
+      {
+        method: "POST",
+        body: JSON.stringify({ csv: fileOrText, paket_id: paketId ?? null }),
+      }
+    );
+  }
+  const form = new FormData();
+  form.append("file", fileOrText);
+  if (paketId) {
+    form.append("paket_id", String(paketId));
+  }
+  return requestJson<{ status: string; diimpor: number; dilewati: number }>(
+    "/api/backend/existing-questions/import",
+    {
+      method: "POST",
+      body: form,
+    }
+  );
+}

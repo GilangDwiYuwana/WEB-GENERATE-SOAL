@@ -1,0 +1,160 @@
+export interface User {
+  id: number;
+  username: string;
+  dibuat_pada?: string | null;
+}
+
+export interface PackageItem {
+  id: number;
+  nama: string;
+  jumlah_soal: number;
+  komposisi: Record<string, number>;
+  batas_huruf: number;
+  kata_min: number;
+  kata_maks: number;
+  bahasa_konten: "id" | "en" | "min" | string;
+  kesulitan_diizinkan: string[];
+}
+
+export interface IconItem {
+  id: number;
+  kode_hex: string;
+  nama_id: string;
+  kata_utama: string;
+  ambigu: boolean;
+  sinonim: string[];
+  nama_en: string;
+  deskripsi_netral: string;
+  deskripsi_netral_en: string;
+  tag: string[];
+}
+
+export interface RebusItem {
+  tipe: "ikon" | "huruf";
+  kode_hex?: string;
+  kata?: string;
+  coret?: string | null;
+  teks?: string;
+  ikon_id?: number | null;
+}
+
+export type ValidationStatus = "lolos" | "perlu_ditinjau" | "gagal";
+
+export interface ValidationRuleResult {
+  status: ValidationStatus;
+  pesan: string;
+  [key: string]: unknown;
+}
+
+export interface DraftValidation {
+  status: ValidationStatus;
+  bisa_disetujui: boolean;
+  huruf: number;
+  kata: number;
+  duplikat: boolean;
+  bocor: boolean;
+  aturan: Record<string, ValidationRuleResult>;
+  pesan: string[];
+}
+
+export interface DraftItem {
+  id: number;
+  job_id: number;
+  bab?: number;
+  urutan: number;
+  jawaban_utama: string;
+  jumlah_huruf: number;
+  jumlah_kata: number;
+  deskripsi_visual: string;
+  kesulitan: string;
+  kesulitan_skor: number;
+  kesulitan_manual: boolean;
+  varian_jawaban: string[];
+  petunjuk: string;
+  penjelasan: string;
+  rebus: RebusItem[];
+  gambar_path: string | null;
+  gambar_url?: string | null;
+  warna_latar?: string | null;
+  gambar_status: "otomatis" | "butuh_susunan_manual" | "gambar_manual" | string;
+  validasi: DraftValidation;
+  status: "draf" | "disetujui" | "ditolak" | string;
+}
+
+export interface LlmUsageSummary {
+  provider: string;
+  model: string;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  estimasi_biaya_usd: number;
+}
+
+export interface CompositionCheck {
+  status: ValidationStatus;
+  pesan: string;
+  terpenuhi: boolean;
+  target: Record<string, number>;
+  aktual: Record<string, number>;
+  kurang: Record<string, number>;
+  lebih: Record<string, number>;
+}
+
+export interface BabCompositionSummary {
+  bab: number;
+  jumlah: number;
+  disetujui: number;
+  target: Record<string, number>;
+  komposisi_disetujui: CompositionCheck;
+}
+
+export interface JobSummary {
+  target_komposisi: Record<string, number>;
+  komposisi_draf: CompositionCheck;
+  komposisi_disetujui: CompositionCheck;
+  komposisi_per_bab?: Record<string, BabCompositionSummary>;
+  jumlah_disetujui?: number;
+  jumlah_total?: number;
+}
+
+export interface GenerationJob {
+  id: number;
+  paket_id: number;
+  paket_nama?: string | null;
+  tema: string;
+  nama_volume?: string;
+  jumlah: number;
+  jumlah_bab?: number;
+  catatan: string;
+  bahasa: string;
+  komposisi: Record<string, number> | null;
+  llm_usage?: LlmUsageSummary | null;
+  status: string;
+  dibuat_pada: string | null;
+  jumlah_draf: number;
+  drafts?: DraftItem[];
+}
+
+export interface DifficultyWeights {
+  per_extra_cell: number;
+  per_crossed_char: number;
+  per_added_char: number;
+  per_ambiguous_icon: number;
+  extra_words_gt3: number;
+}
+
+export interface RuntimeSettings {
+  bobot_skor: DifficultyWeights;
+  warna_pastel: string[];
+  mode_netral: boolean;
+  kesulitan_diizinkan: string[];
+}
+
+export interface ExistingQuestionItem {
+  id: number;
+  jawaban: string;
+  jawaban_norm: string;
+  paket_id: number | null;
+  sumber: string;
+}
