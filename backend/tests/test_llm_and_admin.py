@@ -204,3 +204,65 @@ def test_gemini_provider_requires_key_and_parses_rest_response(monkeypatch):
     assert usage["input_tokens"] == 120
     assert usage["output_tokens"] == 35
     assert usage["total_tokens"] == 155
+
+
+def test_gemini_provider_falls_back_on_503_high_demand(monkeypatch):
+    called_urls: list[str] = []
+
+    class FakeResp:
+        def __init__(self, status_code: int, body: dict[str, Any] | None = None, text: str = ""):
+            self.status_code = status_code
+            self._body = body or {}
+            self.text = text
+
+        def json(self):
+            return self._body
+
+    def fake_post(url, *args, **kwargs):
+        called_urls.append(url)
+        if "gemini-3.1-flash-lite" in url:
+            return FakeResp(
+                503,
+                text='{"error":{"code":503,"message":"high demand","status":"UNAVAILABLE"}}',
+            )
+        return FakeResp(
+            200,
+            body={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {"soal": [{"jawaban_utama": "BUNGA KAMBOJA"}]}
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ],
+                "usageMetadata": {"promptTokenCount": 80, "candidatesTokenCount": 20},
+            },
+        )
+
+    import requests
+    import backend.services.llm.gemini_client as gemini_mod
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    monkeypatch.setattr(gemini_mod.time, "sleep", lambda _s: None)
+
+    provider = GeminiProvider(
+        api_key="dummy-key-for-unit-test",
+        model="gemini-3.1-flash-lite",
+        fallback_models=["gemini-3.5-flash-lite"],
+    )
+    result = provider.propose_answers(
+        tema="Tebak Kata", jumlah=1, batas_huruf=17, kata_min=2, kata_maks=4
+    )
+    assert result[0]["jawaban_utama"] == "BUNGA KAMBOJA"
+    assert provider.model_name == "gemini-3.5-flash-lite"
+    # 2 percobaan pada model utama (retry 503), lalu 1 panggilan sukses di model fallback
+    assert len(called_urls) == 3
+    assert "gemini-3.1-flash-lite" in called_urls[0]
+    assert "gemini-3.1-flash-lite" in called_urls[1]
+    assert "gemini-3.5-flash-lite" in called_urls[2]

@@ -328,3 +328,76 @@ def test_12_seed_packages_and_volume_20_questions_2_chapters(client, auth_header
     assert min_resp.status_code == 201
     assert len(min_resp.get_json()["job"]["drafts"]) == 4
 
+
+def test_generator_filters_overlength_and_unsolvable_llm_candidates(app):
+    import json
+    from backend.models import Package
+    from backend.services.generator_service import generate_job_with_drafts
+    from backend.services.llm.base import LLMProvider
+
+    class NoisyLLM(LLMProvider):
+        provider_name = "gemini"
+        model_name = "fake-gemini"
+
+        def _complete_json(self, system_prompt, user_prompt, context):
+            task = context.get("task")
+            if task == "propose_answers":
+                return json.dumps(
+                    {
+                        "soal": [
+                            # 22 huruf (> 17) — harus ditolak otomatis
+                            {"jawaban_utama": "MENGADU DOMBA KAWAN SENDIRI", "usulan_kesulitan": "Sulit"},
+                            # 1 kata (< kata_min=2) — harus ditolak otomatis
+                            {"jawaban_utama": "BUNGA", "usulan_kesulitan": "Mudah"},
+                            # Tidak bisa disusun rebus dari katalog ikon — harus ditolak otomatis
+                            {"jawaban_utama": "QZXW VBNM", "usulan_kesulitan": "Sedang"},
+                            # Valid & solvable
+                            {"jawaban_utama": "BUNGA KAMBOJA", "usulan_kesulitan": "Sedang"},
+                            {"jawaban_utama": "KUCING BURUK", "usulan_kesulitan": "Mudah"},
+                        ]
+                    }
+                )
+            if task == "write_question_texts_batch":
+                items = context.get("items") or []
+                return json.dumps(
+                    {
+                        "items": [
+                            {
+                                "urutan": it["urutan"],
+                                "petunjuk": "Petunjuk singkat tanpa membocorkan jawaban utama.",
+                                "penjelasan": it.get("penjelasan_bahan") or "Penjelasan.",
+                                "deskripsi_visual": it.get("deskripsi_bahan") or "Deskripsi.",
+                            }
+                            for it in items
+                        ]
+                    }
+                )
+            return json.dumps(
+                {
+                    "petunjuk": "Petunjuk singkat tanpa membocorkan jawaban utama.",
+                    "penjelasan": context.get("penjelasan_bahan") or "Penjelasan.",
+                    "deskripsi_visual": context.get("deskripsi_bahan") or "Deskripsi.",
+                }
+            )
+
+    with app.app_context():
+        pkg = Package.query.filter_by(bahasa_konten="id").first()
+        job, _summary = generate_job_with_drafts(
+            package=pkg,
+            tema="Uji Penyaringan",
+            jumlah=2,
+            catatan="",
+            bahasa="id",
+            komposisi_override=None,
+            llm=NoisyLLM(),
+            jumlah_bab=1,
+            nama_volume="Vol. Filter",
+        )
+        answers = [d.jawaban_utama for d in job.drafts]
+        assert answers == ["BUNGA KAMBOJA", "KUCING BURUK"]
+        for d in job.drafts:
+            assert d.gambar_status == "otomatis"
+            assert 3 <= len(d.rebus) <= 4
+            assert d.validasi["bisa_disetujui"] is True
+
+

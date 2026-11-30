@@ -55,6 +55,11 @@ class Config:
     ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-20250514").strip()
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
     GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite").strip()
+    GEMINI_FALLBACK_MODELS = [
+        m.strip()
+        for m in os.getenv("GEMINI_FALLBACK_MODELS", "").split(",")
+        if m.strip()
+    ]
 
     ADMIN_CLIENT = os.getenv("ADMIN_CLIENT", "file").strip().lower()
     FILE_ADMIN_DATA_DIR = os.getenv(

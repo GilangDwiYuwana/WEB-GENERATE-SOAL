@@ -23,9 +23,16 @@ def get_llm_provider(config: Mapping[str, object]) -> LLMProvider:
         )
 
     if provider_name == "gemini":
+        raw_fallbacks = config.get("GEMINI_FALLBACK_MODELS")
+        fallback_models = (
+            list(raw_fallbacks)
+            if isinstance(raw_fallbacks, (list, tuple)) and raw_fallbacks
+            else None
+        )
         return GeminiProvider(
             api_key=str(config.get("GEMINI_API_KEY", "")),
             model=str(config.get("GEMINI_MODEL", "gemini-3.1-flash-lite")),
+            fallback_models=fallback_models,
         )
 
     raise LLMError(

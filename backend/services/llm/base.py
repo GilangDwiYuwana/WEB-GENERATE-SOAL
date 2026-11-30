@@ -233,6 +233,7 @@ class LLMProvider(ABC):
         bahasa: str = "id",
         avoid_answers: list[str] | None = None,
         catatan: str = "",
+        icon_words: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Minta AI mengusulkan daftar jawaban sesuai ketentuan paket.
 
@@ -248,6 +249,19 @@ class LLMProvider(ABC):
         else:
             lang_label = "Bahasa Indonesia"
 
+        ideal_max = max(8, min(batas_huruf - 2, 14))
+        icon_hint = ""
+        if icon_words and lang_code != "en":
+            sample_icons = ", ".join(icon_words[:120])
+            icon_hint = (
+                "\n- PENTING AGAR GAMBAR REBUS BISA DISUSUN OTOMATIS (3-4 sel):\n"
+                "  Setiap jawaban HARUS tersusun dari gabungan 2 kata (atau maksimal 3 kata pendek) "
+                "yang ejaannya cocok atau sangat mirip (beda 1-3 huruf saja) dengan kata-kata benda "
+                f"di katalog ikon berikut: {sample_icons}.\n"
+                "  Contoh bagus: 'BUNGA KAMBOJA' (BUNGA + KAMBING - ING + OJA), "
+                "'KUCING BURUK' (KUCING + BURUNG - NG + K), 'MATA HARI', 'BUAH TANGAN', 'KAKI TANGAN', 'NASI BUBUR'.\n"
+            )
+
         system_prompt = (
             "Kamu adalah asisten penyusun ide soal untuk game tebak gambar (rebus) 'Main Yuk!'. "
             "Keluarkan HANYA JSON valid dengan format: "
@@ -255,11 +269,14 @@ class LLMProvider(ABC):
             "Jangan menyertakan teks di luar JSON."
         )
         user_prompt = (
-            f"Usulkan {jumlah} jawaban soal kuis tebak gambar.\n"
+            f"Usulkan {jumlah} jawaban soal kuis tebak gambar yang UNIK.\n"
             f"- Tema: {tema}\n"
             f"- Bahasa: {lang_label}\n"
-            f"- Perkiraan panjang: sekitar {kata_min} sampai {kata_maks} kata, maksimal sekitar {batas_huruf} huruf.\n"
-            f"- Gunakan HURUF BESAR A-Z dan spasi.\n"
+            f"- ATURAN PANJANG KETAT: WAJIB {kata_min} sampai {kata_maks} kata, dan "
+            f"TOTAL HURUF (tanpa menghitung spasi) WAJIB <= {batas_huruf} huruf "
+            f"(utamakan 7 sampai {ideal_max} huruf agar ringkas dan tidak pernah melebihi {batas_huruf} huruf).\n"
+            f"- Gunakan HANYA HURUF BESAR A-Z dan spasi (tanpa angka/tanda baca).\n"
+            f"{icon_hint}"
             f"- Hindari semua jawaban berikut: {json.dumps(avoid_list[:80], ensure_ascii=False)}\n"
             f"- Catatan tambahan editor: {catatan or '-'}\n"
             "Kembalikan JSON valid sesuai skema."

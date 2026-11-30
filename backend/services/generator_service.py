@@ -24,6 +24,8 @@ from backend.core.image_renderer import (
     render_rebus_card,
 )
 from backend.core.normalizer import (
+    count_letters,
+    count_words,
     normalize_answer_display,
     normalize_for_comparison,
     slugify_filename,
@@ -445,6 +447,155 @@ def _merge_llm_usage(
     }
 
 
+def _collect_valid_candidates(
+    *,
+    package: Package,
+    tema: str,
+    jumlah: int,
+    bahasa: str,
+    catatan: str,
+    avoid_answers: list[str],
+    icons: list[dict[str, Any]],
+    icons_by_id: dict[int, dict[str, Any]],
+    runtime_settings: dict[str, Any],
+    llm: LLMProvider,
+) -> list[dict[str, Any]]:
+    """Minta kandidat dari LLM lalu saring secara deterministik (panjang huruf, jumlah kata, unik, dan bisa disusun rebus).
+
+    Mengambil kandidat ekstra (oversampling) per panggilan agar tetap hemat kuota RPM Gemini
+    sekaligus memastikan jawaban yang melebihi batas huruf paket atau tidak bisa disusun
+    menjadi 3-4 sel rebus otomatis langsung tersingkir sebelum menjadi draf.
+    """
+    icon_words = sorted(
+        {
+            normalize_for_comparison(str(ic.get("kata_utama") or ic.get("nama_id") or ""))
+            for ic in icons
+            if not ic.get("ambigu")
+            and normalize_for_comparison(str(ic.get("kata_utama") or ic.get("nama_id") or ""))
+        }
+    )
+
+    seen_norms: set[str] = {
+        normalize_for_comparison(ans) for ans in avoid_answers if ans
+    }
+    dynamic_avoid: list[str] = list(avoid_answers)
+
+    accepted_solvable: list[dict[str, Any]] = []
+    fallback_valid_length: list[dict[str, Any]] = []
+    fallback_any: list[dict[str, Any]] = []
+
+    is_mock = getattr(llm, "provider_name", "") == "mock"
+    max_rounds = 1 if is_mock else 3
+
+    for round_idx in range(max_rounds):
+        needed = jumlah - len(accepted_solvable)
+        if needed <= 0:
+            break
+
+        if is_mock:
+            ask_count = needed
+        elif round_idx == 0:
+            ask_count = min(55, max(jumlah + 12, int(jumlah * 2.2)))
+        else:
+            ask_count = min(45, max(needed * 3, 12))
+
+        round_note = catatan or ""
+        if round_idx > 0:
+            round_note = (
+                f"{round_note}\n"
+                f"PERHATIAN: Beberapa usulan sebelumnya melebihi {package.batas_huruf} huruf "
+                "atau sulit disusun dari katalog ikon. Berikan frasa lebih pendek (8-13 huruf) "
+                "yang erat dengan kata benda katalog ikon."
+            ).strip()
+
+        try:
+            proposed = llm.propose_answers(
+                tema=tema,
+                jumlah=ask_count,
+                batas_huruf=package.batas_huruf,
+                kata_min=package.kata_min,
+                kata_maks=package.kata_maks,
+                bahasa=bahasa,
+                avoid_answers=dynamic_avoid,
+                catatan=round_note,
+                icon_words=icon_words,
+            )
+        except LLMError:
+            if accepted_solvable or fallback_valid_length or fallback_any:
+                logger.warning(
+                    "Ronde tambahan kandidat #%d gagal; memakai %d kandidat yang sudah terkumpul.",
+                    round_idx + 1,
+                    len(accepted_solvable) + len(fallback_valid_length),
+                )
+                break
+            raise
+
+        for item in proposed:
+            raw_ans = str(item.get("jawaban_utama", "")).strip()
+            jawaban_disp = normalize_answer_display(raw_ans)
+            norm = normalize_for_comparison(jawaban_disp)
+            if not norm or norm in seen_norms:
+                continue
+
+            seen_norms.add(norm)
+            dynamic_avoid.append(jawaban_disp)
+
+            huruf = count_letters(jawaban_disp)
+            kata = count_words(jawaban_disp)
+            length_ok = (
+                huruf > 0
+                and huruf <= package.batas_huruf
+                and package.kata_min <= kata <= package.kata_maks
+            )
+
+            if length_ok:
+                prep = _prepare_rebus_and_materials(
+                    jawaban_raw=jawaban_disp,
+                    bahasa=bahasa,
+                    icons=icons,
+                    icons_by_id=icons_by_id,
+                    runtime_settings=runtime_settings,
+                )
+                prep["usulan_kesulitan"] = str(item.get("usulan_kesulitan") or "Mudah")
+                if bahasa == "en" or prep["rebus"]:
+                    accepted_solvable.append(prep)
+                    if len(accepted_solvable) >= jumlah:
+                        break
+                else:
+                    fallback_valid_length.append(prep)
+            else:
+                fallback_any.append(
+                    {
+                        "jawaban_utama": jawaban_disp,
+                        "usulan_kesulitan": str(item.get("usulan_kesulitan") or "Mudah"),
+                    }
+                )
+
+    result = list(accepted_solvable[:jumlah])
+    if len(result) < jumlah and fallback_valid_length:
+        result.extend(fallback_valid_length[: jumlah - len(result)])
+    if len(result) < jumlah and fallback_any:
+        for raw_item in fallback_any[: jumlah - len(result)]:
+            prep = _prepare_rebus_and_materials(
+                jawaban_raw=raw_item["jawaban_utama"],
+                bahasa=bahasa,
+                icons=icons,
+                icons_by_id=icons_by_id,
+                runtime_settings=runtime_settings,
+            )
+            prep["usulan_kesulitan"] = raw_item["usulan_kesulitan"]
+            result.append(prep)
+
+    logger.info(
+        "Penyaringan kandidat selesai: diminta=%d, lolos_rebus=%d, fallback_panjang=%d, fallback_lain=%d",
+        jumlah,
+        len(accepted_solvable),
+        len(fallback_valid_length),
+        len(fallback_any),
+    )
+    return result
+
+
 def generate_job_with_drafts(
     *,
     package: Package,
@@ -481,15 +632,17 @@ def generate_job_with_drafts(
     existing_drafts = [row[0] for row in db.session.query(Draft.jawaban_utama).all()]
     avoid_answers = list(dict.fromkeys(existing_answers + existing_drafts))
 
-    proposed = llm.propose_answers(
+    prepared_list = _collect_valid_candidates(
+        package=package,
         tema=tema,
         jumlah=jumlah,
-        batas_huruf=package.batas_huruf,
-        kata_min=package.kata_min,
-        kata_maks=package.kata_maks,
         bahasa=lang,
-        avoid_answers=avoid_answers,
         catatan=catatan,
+        avoid_answers=avoid_answers,
+        icons=icons,
+        icons_by_id=icons_by_id,
+        runtime_settings=runtime_settings,
+        llm=llm,
     )
 
     job = GenerationJob(
@@ -506,23 +659,12 @@ def generate_job_with_drafts(
     db.session.add(job)
     db.session.flush()
 
-    # Siapkan rebus deterministik dan pembagian bab untuk seluruh soal
-    items_slice = proposed[:jumlah]
-    per_bab = max(1, (len(items_slice) + safe_bab - 1) // safe_bab)
-    prepared_list: list[dict[str, Any]] = []
-    for idx, item in enumerate(items_slice, start=1):
+    # Pembagian bab untuk seluruh soal yang lolos penyaringan
+    per_bab = max(1, (len(prepared_list) + safe_bab - 1) // safe_bab)
+    for idx, prep in enumerate(prepared_list, start=1):
         bab_num = min(safe_bab, ((idx - 1) // per_bab) + 1)
-        prep = _prepare_rebus_and_materials(
-            jawaban_raw=str(item.get("jawaban_utama", "")),
-            bahasa=lang,
-            icons=icons,
-            icons_by_id=icons_by_id,
-            runtime_settings=runtime_settings,
-        )
         prep["urutan"] = idx
         prep["bab"] = bab_num
-        prep["usulan_kesulitan"] = str(item.get("usulan_kesulitan") or "Mudah")
-        prepared_list.append(prep)
 
     # Panggil LLM secara batch per kelompok 10 soal (hemat RPM Free Tier Gemini!)
     texts_by_urutan: dict[int, dict[str, str]] = {}
@@ -676,36 +818,41 @@ def regenerate_single_draft(
     if catatan_tambahan:
         catatan = f"{catatan}\n{catatan_tambahan}".strip()
 
-    proposed = llm.propose_answers(
+    candidates = _collect_valid_candidates(
+        package=package,
         tema=job.tema,
         jumlah=1,
-        batas_huruf=package.batas_huruf,
-        kata_min=package.kata_min,
-        kata_maks=package.kata_maks,
         bahasa=lang,
+        catatan=catatan,
         avoid_answers=avoid_answers,
-        catatan=catatan,
-    )
-    new_item = proposed[0]
-    payload = _build_single_draft_payload(
-        jawaban_raw=str(new_item.get("jawaban_utama", "")),
-        bahasa=lang,
-        catatan=catatan,
         icons=icons,
         icons_by_id=icons_by_id,
         runtime_settings=runtime_settings,
         llm=llm,
     )
+    if not candidates:
+        raise LLMError("AI tidak menghasilkan kandidat pengganti yang baru.")
 
-    draft.jawaban_utama = payload["jawaban_utama"]
-    draft.rebus = payload["rebus"]
-    draft.gambar_status = payload["gambar_status"]
+    prep = candidates[0]
+    texts = llm.write_question_texts(
+        jawaban_utama=prep["jawaban_utama"],
+        rebus=prep["rebus"],
+        deskripsi_bahan=prep["deskripsi_bahan"],
+        penjelasan_bahan=prep["penjelasan_bahan"],
+        bahasa=lang,
+        neutral_mode=runtime_settings["mode_netral"],
+        catatan=catatan,
+    )
+
+    draft.jawaban_utama = prep["jawaban_utama"]
+    draft.rebus = prep["rebus"]
+    draft.gambar_status = prep["gambar_status"]
     draft.gambar_path = None
-    draft.deskripsi_visual = payload["deskripsi_visual"]
-    draft.petunjuk = payload["petunjuk"]
-    draft.penjelasan = payload["penjelasan"]
-    draft.varian_jawaban = payload["varian_jawaban"]
-    draft.kesulitan_skor = payload["kesulitan_skor"]
+    draft.deskripsi_visual = texts["deskripsi_visual"] or prep["deskripsi_bahan"]
+    draft.petunjuk = texts["petunjuk"]
+    draft.penjelasan = texts["penjelasan"] or prep["penjelasan_bahan"]
+    draft.varian_jawaban = []
+    draft.kesulitan_skor = prep["kesulitan_skor"]
     draft.kesulitan_manual = False
     draft.status = "draf"
 
