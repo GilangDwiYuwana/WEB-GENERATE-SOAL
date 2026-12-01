@@ -631,5 +631,148 @@ def test_unique_icons_across_volume_no_repetition(app):
         )
 
 
+def test_generate_persists_program_game_and_gaya_komposisi(client, auth_headers):
+    pkg_id = client.get("/api/packages", headers=auth_headers).get_json()["packages"][0]["id"]
+
+    bad_program = client.post(
+        "/api/generate",
+        headers=auth_headers,
+        json={"paket_id": pkg_id, "jumlah": 3, "program_game": "tidak_valid"},
+    )
+    assert bad_program.status_code == 400
+
+    bad_style = client.post(
+        "/api/generate",
+        headers=auth_headers,
+        json={"paket_id": pkg_id, "jumlah": 3, "gaya_komposisi": "tidak_valid"},
+    )
+    assert bad_style.status_code == 400
+
+    resp = client.post(
+        "/api/generate",
+        headers=auth_headers,
+        json={
+            "paket_id": pkg_id,
+            "tema": "Tantangan Harian",
+            "jumlah": 3,
+            "bahasa": "id",
+            "program_game": "daily_challenge",
+            "gaya_komposisi": "simbol_visual",
+        },
+    )
+    assert resp.status_code == 201
+    job = resp.get_json()["job"]
+    assert job["program_game"] == "daily_challenge"
+    assert job["gaya_komposisi"] == "simbol_visual"
+
+    detail = client.get(f"/api/jobs/{job['id']}", headers=auth_headers).get_json()["job"]
+    assert detail["program_game"] == "daily_challenge"
+    assert detail["gaya_komposisi"] == "simbol_visual"
+
+
+def test_satu_full_gambar_settings_limit_and_ai_svg_icons(client, auth_headers):
+    pkg_id = client.get("/api/packages", headers=auth_headers).get_json()["packages"][0]["id"]
+
+    # 1. Pengaturan model Gemini & toggle tanpa limit
+    patch_set = client.patch(
+        "/api/settings",
+        headers=auth_headers,
+        json={"rate_limit_enabled": False, "gemini_model": "gemini-2.5-flash"},
+    )
+    assert patch_set.status_code == 200
+    settings_data = patch_set.get_json()["settings"]
+    assert settings_data["rate_limit_enabled"] is False
+    assert settings_data["gemini_model"] == "gemini-2.5-flash"
+
+    # 2. Generate soal gaya 'satu_gambar' + custom komposisi Semua Sulit
+    gen_resp = client.post(
+        "/api/generate",
+        headers=auth_headers,
+        json={
+            "paket_id": pkg_id,
+            "tema": "Satu Gambar Penuh",
+            "jumlah": 3,
+            "jumlah_bab": 1,
+            "bahasa": "id",
+            "gaya_komposisi": "satu_gambar",
+            "komposisi": {"Mudah": 0, "Sedang": 0, "Sulit": 3},
+        },
+    )
+    assert gen_resp.status_code == 201
+    job = gen_resp.get_json()["job"]
+    assert job["gaya_komposisi"] == "satu_gambar"
+    assert len(job["drafts"]) == 3
+    for d in job["drafts"]:
+        assert d["kesulitan"] == "Sulit"
+        if d["rebus"]:
+            assert len(d["rebus"]) == 1
+            assert d["rebus"][0]["tipe"] == "ikon"
+
+    # 3. Generate aset SVG AI & batch ikon
+    svg_resp = client.post(
+        "/api/icons/generate",
+        headers=auth_headers,
+        json={"query": "ketupat", "mode": "ai_svg"},
+    )
+    assert svg_resp.status_code == 200
+    svg_data = svg_resp.get_json()
+    assert svg_data["svg_cached"] is True
+    assert "<svg" in svg_data["suggestion"]["svg_content"].lower()
+
+    batch_resp = client.post(
+        "/api/icons/generate-batch",
+        headers=auth_headers,
+        json={"query": "ketupat_batch, angklung_batch", "count": 2, "use_ai_svg": True},
+    )
+    assert batch_resp.status_code == 201
+    assert batch_resp.get_json()["created_count"] == 2
+
+
+def test_icon_custom_prompt_svg_and_50_random_non_duplicate_batch(client, auth_headers):
+    # 1. Input custom bebas pada Generate Aset SVG AI
+    custom_resp = client.post(
+        "/api/icons/generate",
+        headers=auth_headers,
+        json={
+            "query": "ketupat hijau dengan anyaman rapi dan pita kuning",
+            "mode": "ai_svg",
+        },
+    )
+    assert custom_resp.status_code == 200
+    suggestion = custom_resp.get_json()["suggestion"]
+    assert suggestion["kode_hex"].startswith("ai_")
+    assert suggestion["kata_utama"] == "ketupat"
+    assert "<svg" in suggestion["svg_content"].lower()
+    assert 'viewBox="0 0 36 36"' in suggestion["svg_content"]
+
+    # 2. Generate 50 gambar random baru sekaligus dan pastikan semua belum ada di katalog
+    before_icons = client.get("/api/icons", headers=auth_headers).get_json()["icons"]
+    before_names = {ic["nama_id"] for ic in before_icons}
+
+    rand_resp = client.post(
+        "/api/icons/generate-batch",
+        headers=auth_headers,
+        json={"query": "", "count": 50, "use_ai_svg": True},
+    )
+    assert rand_resp.status_code == 201
+    rand_data = rand_resp.get_json()
+    assert rand_data["created_count"] == 50
+    assert len(set(rand_data["created"])) == 50
+    assert all(name not in before_names for name in rand_data["created"])
+
+    # 3. Panggilan batch ulang tidak boleh menduplikasi ikon yang sudah ada
+    dup_check_resp = client.post(
+        "/api/icons/generate-batch",
+        headers=auth_headers,
+        json={"query": "", "count": 50, "use_ai_svg": True},
+    )
+    assert dup_check_resp.status_code == 201
+    dup_names = set(dup_check_resp.get_json()["created"])
+    assert dup_names.isdisjoint(set(rand_data["created"]))
+
+
+
+
+
 
 

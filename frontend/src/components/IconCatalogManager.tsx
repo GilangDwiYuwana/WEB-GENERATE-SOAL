@@ -16,6 +16,7 @@ import {
   ApiError,
   createIcon,
   deleteIcon,
+  generateIconBatch,
   generateIconSuggestion,
   updateIcon,
 } from "@/lib/api";
@@ -52,6 +53,11 @@ export function IconCatalogManager({
   const [svgContent, setSvgContent] = useState("");
   const [svgFileName, setSvgFileName] = useState("");
   const [genQuery, setGenQuery] = useState("");
+  const [genMode, setGenMode] = useState<"twemoji" | "ai_svg">("ai_svg");
+  const [batchQuery, setBatchQuery] = useState("");
+  const [batchCount, setBatchCount] = useState(50);
+  const [batchUseAiSvg, setBatchUseAiSvg] = useState(false);
+  const [generatingBatch, setGeneratingBatch] = useState(false);
   const [generatingIcon, setGeneratingIcon] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -105,7 +111,7 @@ export function IconCatalogManager({
     }
     setGeneratingIcon(true);
     try {
-      const res = await generateIconSuggestion(genQuery.trim());
+      const res = await generateIconSuggestion(genQuery.trim(), genMode);
       const s = res.suggestion;
       setForm({
         kode_hex: s.kode_hex || "",
@@ -118,15 +124,22 @@ export function IconCatalogManager({
         deskripsi_netral_en: s.deskripsi_netral_en || "",
         tag: (s.tag || []).join(", "),
       });
-      setSvgContent("");
-      setSvgFileName("");
+      if (genMode === "ai_svg" && s.svg_content) {
+        setSvgContent(s.svg_content);
+        setSvgFileName(`${s.kode_hex || "ai_asset"}.svg (AI)`);
+      } else {
+        setSvgContent("");
+        setSvgFileName("");
+      }
       onFeedback(
         "success",
         res.already_exists
           ? `Detail ikon '${s.nama_id}' (${s.kode_hex}) ditemukan, namun kode_hex ini sudah ada di katalog.`
-          : `Detail ikon '${s.nama_id}' (${s.kode_hex}) berhasil digenerate${
-              res.svg_cached ? " & SVG Twemoji terunduh" : ""
-            }. Periksa lalu klik Simpan Ikon.`
+          : genMode === "ai_svg"
+            ? `Aset SVG AI untuk '${s.nama_id}' (${s.kode_hex}) berhasil dibuat. Periksa pratinjau lalu klik Simpan Ikon.`
+            : `Detail ikon '${s.nama_id}' (${s.kode_hex}) berhasil digenerate${
+                res.svg_cached ? " & SVG Twemoji terunduh" : ""
+              }. Periksa lalu klik Simpan Ikon.`
       );
     } catch (err) {
       onFeedback(
@@ -135,6 +148,38 @@ export function IconCatalogManager({
       );
     } finally {
       setGeneratingIcon(false);
+    }
+  }
+
+  async function handleGenerateBatch(overrideCount?: number, overrideQuery?: string) {
+    const targetCount = overrideCount ?? batchCount;
+    const targetQuery = (overrideQuery ?? batchQuery).trim();
+    setGeneratingBatch(true);
+    try {
+      const res = await generateIconBatch(
+        targetQuery,
+        targetCount,
+        batchUseAiSvg
+      );
+      onFeedback(
+        "success",
+        `Berhasil membuat & menyimpan ${res.created_count} ikon/aset baru yang belum ada di katalog${
+          res.created.length > 0
+            ? ` (${res.created.slice(0, 8).join(", ")}${
+                res.created.length > 8 ? `, +${res.created.length - 8} lainnya` : ""
+              })`
+            : ""
+        }${res.skipped_count ? ` · ${res.skipped_count} duplikat dilewati` : ""}.`
+      );
+      setBatchQuery("");
+      await onChanged();
+    } catch (err) {
+      onFeedback(
+        "error",
+        err instanceof ApiError ? err.message : "Gagal generate batch ikon AI."
+      );
+    } finally {
+      setGeneratingBatch(false);
     }
   }
 
@@ -281,13 +326,47 @@ export function IconCatalogManager({
 
           {!editingId && (
             <div className="rounded-xl border border-[#D8E1D2] bg-white p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-brand-ink">
+                  Mode Generate Ikon / Aset AI:
+                </span>
+                <div className="flex gap-1.5" role="group" aria-label="Mode generate ikon">
+                  <button
+                    type="button"
+                    disabled={generatingIcon || saving}
+                    onClick={() => setGenMode("twemoji")}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-bold border transition-colors ${
+                      genMode === "twemoji"
+                        ? "bg-brand-navy text-white border-brand-navy"
+                        : "bg-white text-brand-ink border-slate-300 hover:bg-slate-50"
+                    }`}
+                  >
+                    Twemoji + Metadata AI
+                  </button>
+                  <button
+                    type="button"
+                    disabled={generatingIcon || saving}
+                    onClick={() => setGenMode("ai_svg")}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-bold border transition-colors ${
+                      genMode === "ai_svg"
+                        ? "bg-brand-green text-white border-brand-green"
+                        : "bg-white text-brand-ink border-slate-300 hover:bg-slate-50"
+                    }`}
+                  >
+                    Generate Aset SVG AI
+                  </button>
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-end gap-2">
-                <div className="flex-1 min-w-[200px]">
+                <div className="flex-1 min-w-[240px]">
                   <label
                     htmlFor="generate-icon-query"
                     className="block text-xs font-semibold text-brand-ink mb-1"
                   >
-                    Generate Otomatis dari Nama Benda (AI + Twemoji)
+                    {genMode === "ai_svg"
+                      ? "Input Custom Gambar AI — Tulis bebas gambar apa & detail warnanya"
+                      : "Generate Otomatis dari Nama Benda (AI + Twemoji)"}
                   </label>
                   <input
                     id="generate-icon-query"
@@ -295,7 +374,11 @@ export function IconCatalogManager({
                     value={genQuery}
                     onChange={(e) => setGenQuery(e.target.value)}
                     disabled={generatingIcon || saving}
-                    placeholder="Contoh: pizza, penguin, stroberi, kaktus, gitar..."
+                    placeholder={
+                      genMode === "ai_svg"
+                        ? "Contoh custom: ketupat hijau anyaman rapi dengan pita kuning, kompor gas biru api oranye..."
+                        : "Contoh: pizza, penguin, stroberi, kaktus, gitar..."
+                    }
                     className="w-full rounded-lg border border-slate-300 bg-studio-input px-3 py-2 text-sm"
                   />
                 </div>
@@ -308,15 +391,111 @@ export function IconCatalogManager({
                   {generatingIcon ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      <span>Mencari &amp; mengisi...</span>
+                      <span>Menggambar SVG AI...</span>
                     </>
                   ) : (
                     <>
                       <Sparkles className="h-3.5 w-3.5 text-studio-lime" aria-hidden="true" />
-                      <span>Generate Ikon</span>
+                      <span>
+                        {genMode === "ai_svg" ? "Generate SVG AI" : "Generate Ikon"}
+                      </span>
                     </>
                   )}
                 </button>
+              </div>
+
+              {/* Generate Batch Banyak Ikon/Aset Sekaligus (hingga 50 random baru) */}
+              <div className="pt-2.5 border-t border-slate-100 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="generate-batch-query"
+                    className="block text-xs font-semibold text-brand-ink"
+                  >
+                    Generate Banyak Gambar Random / Batch (Otomatis Cek Belum Ada di Katalog)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    {[10, 25, 50].map((presetNum) => (
+                      <button
+                        key={presetNum}
+                        type="button"
+                        disabled={generatingBatch || saving}
+                        onClick={() => setBatchCount(presetNum)}
+                        className={`rounded-md px-2 py-0.5 text-[11px] font-bold border transition-colors ${
+                          batchCount === presetNum
+                            ? "bg-brand-green text-white border-brand-green"
+                            : "bg-white text-brand-ink border-slate-300 hover:bg-slate-50"
+                        }`}
+                      >
+                        {presetNum} {presetNum === 50 ? "Random" : ""}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="flex-1 min-w-[200px]">
+                    <input
+                      id="generate-batch-query"
+                      type="text"
+                      value={batchQuery}
+                      onChange={(e) => setBatchQuery(e.target.value)}
+                      disabled={generatingBatch || saving}
+                      placeholder="Kosongkan untuk random baru, atau ketik tema / daftar benda dipisah koma..."
+                      className="w-full rounded-lg border border-slate-300 bg-studio-input px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div className="w-20">
+                    <label
+                      htmlFor="generate-batch-count"
+                      className="block text-[11px] font-semibold text-slate-600 mb-1"
+                    >
+                      Jumlah (1–50)
+                    </label>
+                    <input
+                      id="generate-batch-count"
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={batchCount}
+                      onChange={(e) =>
+                        setBatchCount(Math.max(1, Math.min(50, Number(e.target.value) || 50)))
+                      }
+                      disabled={generatingBatch || saving}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold"
+                    />
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-ink pb-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={batchUseAiSvg}
+                      onChange={(e) => setBatchUseAiSvg(e.target.checked)}
+                      disabled={generatingBatch || saving}
+                      className="rounded border-slate-300"
+                    />
+                    <span>SVG AI</span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={generatingBatch || saving}
+                    onClick={() => handleGenerateBatch()}
+                    className="min-h-[34px] inline-flex items-center gap-1.5 rounded-lg bg-brand-navy px-3.5 py-2 text-xs font-bold text-white hover:bg-brand-navy-dark disabled:opacity-50"
+                  >
+                    {generatingBatch ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        <span>Membuat {batchCount} gambar baru...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5 text-studio-lime" aria-hidden="true" />
+                        <span>
+                          {batchQuery.trim()
+                            ? `Generate & Simpan (${batchCount})`
+                            : `Generate ${batchCount} Random Baru`}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
@@ -332,10 +511,10 @@ export function IconCatalogManager({
                 </label>
 
                 {form.kode_hex && (
-                  <div className="inline-flex items-center gap-2 rounded-lg bg-[#FDE5C9] border border-[#E1E6DC] px-2.5 py-1.5">
+                  <div className="inline-flex items-center gap-3 rounded-xl bg-[#FDE5C9] border border-[#E1E6DC] px-3 py-2 shadow-sm">
                     {svgContent ? (
                       <span
-                        className="h-8 w-8 inline-block overflow-hidden"
+                        className="h-14 w-14 inline-flex items-center justify-center overflow-hidden [&>svg]:w-full [&>svg]:h-full"
                         dangerouslySetInnerHTML={{ __html: svgContent }}
                       />
                     ) : (
@@ -346,12 +525,19 @@ export function IconCatalogManager({
                           `/api/backend/icons/${encodeURIComponent(form.kode_hex)}/svg`
                         }
                         alt={`Pratinjau ${form.nama_id || form.kode_hex}`}
-                        className="h-8 w-8 object-contain"
+                        className="h-14 w-14 object-contain"
                       />
                     )}
-                    <span className="text-xs font-semibold text-brand-ink">
-                      {svgFileName ? `Custom: ${svgFileName}` : `Pratinjau (${form.kode_hex})`}
-                    </span>
+                    <div className="text-xs">
+                      <span className="block font-bold text-brand-ink">
+                        {svgFileName ? `Custom: ${svgFileName}` : `Pratinjau (${form.kode_hex})`}
+                      </span>
+                      {form.kata_utama && (
+                        <span className="text-[11px] text-studio-muted">
+                          Kata utama: {form.kata_utama}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

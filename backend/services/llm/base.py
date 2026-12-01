@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import xml.etree.ElementTree as ET
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -102,7 +103,102 @@ ICON_SUGGESTION_SCHEMA: dict[str, Any] = {
     "additionalProperties": True,
 }
 
+ICON_ASSET_SVG_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["kode_hex", "nama_id", "kata_utama", "nama_en", "deskripsi_netral", "svg_content"],
+    "properties": {
+        "kode_hex": {"type": "string", "minLength": 2},
+        "nama_id": {"type": "string", "minLength": 2},
+        "kata_utama": {"type": "string", "minLength": 2},
+        "nama_en": {"type": "string", "minLength": 2},
+        "ambigu": {"type": "boolean"},
+        "sinonim": {"type": "array", "items": {"type": "string"}},
+        "deskripsi_netral": {"type": "string", "minLength": 5},
+        "deskripsi_netral_en": {"type": "string"},
+        "tag": {"type": "array", "items": {"type": "string"}},
+        "svg_content": {"type": "string", "minLength": 20},
+    },
+    "additionalProperties": True,
+}
+
+ICON_BATCH_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["icons"],
+    "properties": {
+        "icons": {
+            "type": "array",
+            "minItems": 1,
+            "items": ICON_SUGGESTION_SCHEMA,
+        }
+    },
+    "additionalProperties": True,
+}
+
+ICON_ASSET_BATCH_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["icons"],
+    "properties": {
+        "icons": {
+            "type": "array",
+            "minItems": 1,
+            "items": ICON_ASSET_SVG_SCHEMA,
+        }
+    },
+    "additionalProperties": True,
+}
+
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+
+_SVG_ALLOWED_TAGS = {
+    "svg",
+    "g",
+    "path",
+    "circle",
+    "ellipse",
+    "rect",
+    "polygon",
+    "polyline",
+    "line",
+    "defs",
+    "lineargradient",
+    "radialgradient",
+    "stop",
+}
+
+
+def _sanitize_svg_vector(raw_svg: str) -> str:
+    """Bersihkan dan normalkan kode SVG agar valid, aman, dan ber-viewBox 36x36."""
+    text = (raw_svg or "").strip()
+    start = text.lower().find("<svg")
+    end = text.lower().rfind("</svg>")
+    if start == -1 or end == -1:
+        return ""
+    snippet = text[start : end + 6]
+    try:
+        ET.register_namespace("", "http://www.w3.org/2000/svg")
+        root = ET.fromstring(snippet)
+    except ET.ParseError:
+        return snippet
+
+    def _local(tag: str) -> str:
+        return tag.split("}", 1)[-1].lower()
+
+    def _clean_elem(parent: ET.Element) -> None:
+        for ch in list(parent):
+            t = _local(ch.tag)
+            if t not in _SVG_ALLOWED_TAGS:
+                parent.remove(ch)
+                continue
+            for attr in list(ch.attrib.keys()):
+                if attr.lower().startswith("on") or attr.lower() in ("href", "xlink:href"):
+                    if not str(ch.attrib[attr]).startswith("#"):
+                        del ch.attrib[attr]
+            _clean_elem(ch)
+
+    _clean_elem(root)
+    if not root.get("viewBox"):
+        root.set("viewBox", "0 0 36 36")
+    return ET.tostring(root, encoding="unicode", xml_declaration=False)
 
 
 class LLMError(RuntimeError):
@@ -251,6 +347,9 @@ class LLMProvider(ABC):
         avoid_answers: list[str] | None = None,
         catatan: str = "",
         icon_words: list[str] | None = None,
+        program_game: str = "universal",
+        gaya_komposisi: str = "campuran",
+        target_composition: dict[str, int] | None = None,
     ) -> list[dict[str, Any]]:
         """Minta AI mengusulkan daftar jawaban sesuai ketentuan paket.
 
@@ -302,6 +401,39 @@ class LLMProvider(ABC):
                     "'KUCING BURUK' (KUCING + BURUNG - NG + K), 'MATA HARI', 'BUAH TANGAN', 'KAKI TANGAN', 'NASI BUBUR'.\n"
                 )
 
+        program_hints = {
+            "game_solo": "Game Solo (Petualangan level): susun jawaban dengan kurva kesulitan bertahap dan rasa pencapaian per level.",
+            "bermain_bersama": "Bermain Bersama (Duel / party cepat): utamakan frasa yang populer, seru, dan bisa ditebak cepat bersama teman.",
+            "daily_challenge": "Daily Challenge (Tantangan harian): utamakan jawaban yang unik, segar, dan berkesan untuk tantangan harian.",
+            "universal": "Universal (Semua program): cocok untuk mode solo, bermain bersama, maupun tantangan harian.",
+        }
+        style_hints = {
+            "simbol_visual": "Simbol & Elemen Visual: prioritaskan frasa yang kuat secara simbol/ikon visual (posisi, kontras/lawan makna, atau gabungan objek nyata).",
+            "teks_warna": "Susunan Teks & Warna: prioritaskan frasa yang cocok dipadukan dengan permainan huruf/teks tipografi dan coretan suku kata.",
+            "campuran": "Campuran Simbol & Teks: kombinasi dinamis antara simbol ikon dan potongan huruf/tipografi.",
+            "satu_gambar": "Satu Full Gambar: setiap jawaban WAJIB memuat minimal 1 kata benda/ikon utama yang ada di katalog ikon agar dapat ditampilkan sebagai 1 gambar penuh besar di tengah kartu.",
+        }
+        program_line = program_hints.get(
+            (program_game or "universal").strip().lower(), program_hints["universal"]
+        )
+        style_line = style_hints.get(
+            (gaya_komposisi or "campuran").strip().lower(), style_hints["campuran"]
+        )
+
+        comp_hint = ""
+        if target_composition:
+            comp_str = ", ".join(f"{k}={v}" for k, v in target_composition.items() if v)
+            sulit_count = int(target_composition.get("Sulit", 0) or 0)
+            sulit_rule = ""
+            if sulit_count > 0:
+                sulit_rule = (
+                    "\n- ATURAN LEVEL SULIT (WAJIB DIPATUHI): Untuk soal berlabel 'Sulit', "
+                    "pilih frasa/peribahasa/idiom NYATA yang menantang, tidak langsung ketebak sekilas, "
+                    "dan sebaiknya 3-4 kata atau bermakna kiasan mendalam. "
+                    "DILARANG keras mengarang gabungan kata aneh/acak/tidak bermakna!"
+                )
+            comp_hint = f"\n- Target komposisi tingkat kesulitan: {comp_str}.{sulit_rule}"
+
         system_prompt = (
             "Kamu adalah asisten penyusun ide soal untuk game tebak gambar (rebus) 'Main Yuk!'. "
             "Keluarkan HANYA JSON valid dengan format: "
@@ -311,13 +443,16 @@ class LLMProvider(ABC):
         user_prompt = (
             f"Usulkan {jumlah} jawaban soal kuis tebak gambar yang UNIK.\n"
             f"- Tema: {tema}\n"
+            f"- Program Game: {program_line}\n"
+            f"- Gaya Komposisi: {style_line}\n"
             f"- Bahasa: {lang_label}\n"
             f"- ATURAN PANJANG KETAT: WAJIB {kata_min} sampai {kata_maks} kata, dan "
             f"TOTAL HURUF (tanpa menghitung spasi) WAJIB <= {batas_huruf} huruf "
             f"(utamakan 7 sampai {ideal_max} huruf agar ringkas dan tidak pernah melebihi {batas_huruf} huruf).\n"
             f"- Gunakan HANYA HURUF BESAR A-Z dan spasi (tanpa angka/tanda baca).\n"
             f"- VARIASI OBJEK WAJIB: setiap soal HARUS menggunakan kata benda/objek yang BERBEDA-BEDA "
-            f"(JANGAN mengulang benda/hewan/makanan yang sama di beberapa soal dalam satu volume).\n"
+            f"(JANGAN mengulang benda/hewan/makanan yang sama di beberapa soal dalam satu volume)."
+            f"{comp_hint}\n"
             f"{icon_hint}"
             f"- Hindari semua jawaban berikut: {json.dumps(avoid_list[:120], ensure_ascii=False)}\n"
             f"- Catatan tambahan editor: {catatan or '-'}\n"
@@ -334,6 +469,9 @@ class LLMProvider(ABC):
             "bahasa": bahasa,
             "avoid_answers": avoid_list,
             "catatan": catatan,
+            "program_game": program_game,
+            "gaya_komposisi": gaya_komposisi,
+            "target_composition": target_composition,
         }
         result = self._call_with_schema(system_prompt, user_prompt, ANSWERS_SCHEMA, ctx)
         return result["soal"]
@@ -587,3 +725,214 @@ class LLMProvider(ABC):
                 if str(t).strip()
             ],
         }
+
+    def generate_ai_icon_asset(self, query: str) -> dict[str, Any]:
+        """Generate aset SVG vektor custom berkualitas tinggi (<svg viewBox='0 0 36 36'>) beserta metadata."""
+        clean_q = (query or "").strip()
+        system_prompt = (
+            "Kamu adalah ilustrator vektor senior spesialis ikon flat bergaya Twemoji untuk game 'Main Yuk!'. "
+            "Keluarkan HANYA JSON valid sesuai skema, berisi metadata ikon DAN `svg_content` berupa ilustrasi "
+            "SVG yang sangat rapi, detail, proporsional, dan menarik secara visual."
+        )
+        user_prompt = (
+            f"Buat aset SVG vektor custom + metadata sesuai permintaan pengguna berikut:\n"
+            f"PERMINTAAN CUSTOM: '{clean_q}'\n\n"
+            "STANDAR KUALITAS VISUAL SVG (WAJIB DIPENUHI AGAR HASIL BAGUS):\n"
+            "1. Format akar WAJIB `<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 36 36\">...</svg>`.\n"
+            "2. Gambar harus berada rapi di tengah area aman `x: 3..33, y: 3..33` (tidak terpotong di pinggir).\n"
+            "3. Minimal terdiri dari 6 sampai 14 elemen vektor berlapis (`<path>`, `<circle>`, `<ellipse>`, `<rect>`, `<polygon>`) "
+            "yang membentuk siluet jelas, detail utama, bayangan (warna lebih gelap), dan kilau/highlight (warna lebih terang).\n"
+            "4. Gunakan palet warna cerah dan harmonis bergaya Twemoji (misal hijau `#5C913B`/`#77B255`, kuning `#FFCC4D`/`#F4900C`, "
+            "merah `#DD2E44`/`#EA596E`, biru `#55ACEE`/`#3B88C3`, cokelat `#C1694F`/`#662113`, krem `#FFE8B6`).\n"
+            "5. DILARANG memakai elemen `<text>` atau menuliskan huruf/angka di dalam SVG.\n"
+            "6. Contoh kualitas yang diharapkan (misal lampion): "
+            "`<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 36 36\">"
+            "<path fill=\"#FFAC33\" d=\"M17 2h2v4h-2zm0 26h2v6h-2z\"/>"
+            "<ellipse fill=\"#DD2E44\" cx=\"18\" cy=\"17\" rx=\"10\" ry=\"11\"/>"
+            "<ellipse fill=\"#EA596E\" cx=\"18\" cy=\"17\" rx=\"6\" ry=\"11\"/>"
+            "<path fill=\"#F4900C\" d=\"M13 6h10v2H13zm0 20h10v2H13z\"/>"
+            "<ellipse fill=\"#FFD983\" opacity=\"0.55\" cx=\"14.5\" cy=\"13\" rx=\"2\" ry=\"4\"/></svg>`.\n\n"
+            "METADATA:\n"
+            "- kode_hex: slug huruf kecil unik berawalan `ai_` (contoh: `ai_ketupat`, `ai_kompor_biru`).\n"
+            "- nama_id & kata_utama: 1 kata benda utama Bahasa Indonesia huruf kecil tanpa spasi yang mewakili gambar ini.\n"
+            "- nama_en: 1 kata benda Bahasa Inggris huruf kecil tanpa spasi.\n"
+            "- deskripsi_netral & deskripsi_netral_en: jelaskan bentuk & warna tanpa menyebut nama bendanya.\n"
+            "Kembalikan JSON valid sesuai skema."
+        )
+        ctx = {"task": "generate_ai_icon_asset", "query": clean_q}
+        data = self._call_with_schema(
+            system_prompt, user_prompt, ICON_ASSET_SVG_SCHEMA, ctx
+        )
+        return self._normalize_ai_svg_item(data, fallback_name=clean_q)
+
+    def _normalize_ai_svg_item(
+        self, data: dict[str, Any], fallback_name: str = "objek"
+    ) -> dict[str, Any]:
+        nama_id_raw = str(data.get("nama_id") or fallback_name).strip().lower()
+        nama_id = re.sub(r"[^a-z0-9]+", "", nama_id_raw.split()[0] if nama_id_raw.split() else "objek") or "objek"
+        kata_utama_raw = str(data.get("kata_utama") or nama_id).strip().lower()
+        kata_utama = re.sub(r"[^a-z0-9]+", "", kata_utama_raw.split()[0] if kata_utama_raw.split() else nama_id) or nama_id
+        raw_slug = re.sub(
+            r"[^a-z0-9_-]+", "_", str(data.get("kode_hex", "")).strip().lower()
+        ).strip("_")
+        if not raw_slug or len(raw_slug) < 2:
+            raw_slug = f"ai_{kata_utama}"
+        if not raw_slug.startswith("ai_") and not raw_slug.startswith("custom_"):
+            raw_slug = f"ai_{raw_slug}"
+        sanitized_svg = _sanitize_svg_vector(str(data.get("svg_content", "")))
+        return {
+            "kode_hex": raw_slug[:64],
+            "nama_id": nama_id,
+            "kata_utama": kata_utama,
+            "nama_en": str(data.get("nama_en", nama_id)).strip().lower(),
+            "ambigu": bool(data.get("ambigu", False)),
+            "sinonim": [
+                str(s).strip().lower()
+                for s in (data.get("sinonim") or [])
+                if str(s).strip()
+            ],
+            "deskripsi_netral": strip_em_dash(
+                str(data.get("deskripsi_netral", "")).strip()
+            ),
+            "deskripsi_netral_en": strip_em_dash(
+                str(data.get("deskripsi_netral_en", "")).strip()
+            ),
+            "tag": [
+                str(t).strip().lower()
+                for t in (data.get("tag") or [])
+                if str(t).strip()
+            ],
+            "svg_content": sanitized_svg or str(data.get("svg_content", "")).strip(),
+        }
+
+    def suggest_icon_batch(
+        self,
+        query: str,
+        count: int = 10,
+        avoid_names: list[str] | None = None,
+        avoid_hexes: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Generate daftar saran ikon unik dari tema/daftar kata atau random, sambil menghindari ikon eksisting."""
+        clean_q = (query or "").strip()
+        safe_count = max(1, min(15, int(count or 10)))
+        avoid_n = [n.strip().lower() for n in (avoid_names or []) if n and n.strip()]
+        avoid_h = [h.strip().lower() for h in (avoid_hexes or []) if h and h.strip()]
+
+        topic_line = (
+            f"Masukan / tema pengguna: '{clean_q}'."
+            if clean_q
+            else "Mode RANDOM BARU: pilihkan objek benda nyata yang beragam (makanan, hewan, alam, alat rumah tangga, profesi, olahraga, kendaraan, musik)."
+        )
+        system_prompt = (
+            "Kamu adalah kurator katalog ikon Twemoji untuk game tebak gambar 'Main Yuk!'. "
+            "Keluarkan HANYA JSON valid dengan format: {\"icons\": [ ... ]} berisi daftar metadata ikon UNIK."
+        )
+        user_prompt = (
+            f"Buatkan tepat {safe_count} metadata ikon Twemoji yang BENAR-BENAR BARU dan BERBEDA.\n"
+            f"- {topic_line}\n"
+            "- ATURAN WAJIB ANTI-DUPLIKAT: DILARANG keras mengusulkan benda/kata atau kode_hex yang sudah ada "
+            f"di katalog berikut:\n"
+            f"  * Kata sudah ada ({len(avoid_n)}): {json.dumps(avoid_n[:180], ensure_ascii=False)}\n"
+            f"  * kode_hex sudah ada: {json.dumps(avoid_h[:180], ensure_ascii=False)}\n"
+            "- Gunakan HANYA kode_hex Twemoji resmi yang pasti ada (misal 1f34d, 1f99c, 1f3bb, dll).\n"
+            "- Setiap item wajib memiliki kode_hex, nama_id (1 kata benda tanpa spasi), kata_utama, nama_en (1 kata), "
+            "deskripsi_netral (tanpa menyebut nama benda), deskripsi_netral_en, ambigu, sinonim, tag.\n"
+            "Kembalikan JSON valid sesuai skema."
+        )
+        ctx = {
+            "task": "suggest_icon_batch",
+            "query": clean_q,
+            "count": safe_count,
+            "avoid_names": avoid_n,
+            "avoid_hexes": avoid_h,
+        }
+        data = self._call_with_schema(
+            system_prompt, user_prompt, ICON_BATCH_SCHEMA, ctx
+        )
+        results: list[dict[str, Any]] = []
+        for item in data.get("icons") or []:
+            raw_hex = (
+                str(item.get("kode_hex", ""))
+                .strip()
+                .lower()
+                .replace("u+", "")
+                .replace("0x", "")
+            )
+            nama_id = str(item.get("nama_id", "")).strip().lower()
+            if not raw_hex or not nama_id:
+                continue
+            results.append(
+                {
+                    "kode_hex": raw_hex,
+                    "nama_id": nama_id,
+                    "kata_utama": str(item.get("kata_utama") or nama_id).strip().lower(),
+                    "nama_en": str(item.get("nama_en", nama_id)).strip().lower(),
+                    "ambigu": bool(item.get("ambigu", False)),
+                    "sinonim": [
+                        str(s).strip().lower()
+                        for s in (item.get("sinonim") or [])
+                        if str(s).strip()
+                    ],
+                    "deskripsi_netral": strip_em_dash(
+                        str(item.get("deskripsi_netral", "")).strip()
+                    ),
+                    "deskripsi_netral_en": strip_em_dash(
+                        str(item.get("deskripsi_netral_en", "")).strip()
+                    ),
+                    "tag": [
+                        str(t).strip().lower()
+                        for t in (item.get("tag") or [])
+                        if str(t).strip()
+                    ],
+                }
+            )
+        return results
+
+    def generate_ai_icon_asset_batch(
+        self,
+        query: str,
+        count: int = 6,
+        avoid_names: list[str] | None = None,
+        avoid_hexes: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Generate batch aset SVG vektor custom oleh AI (6-8 item per panggilan) tanpa duplikat."""
+        clean_q = (query or "").strip()
+        safe_count = max(1, min(10, int(count or 6)))
+        avoid_n = [n.strip().lower() for n in (avoid_names or []) if n and n.strip()]
+        avoid_h = [h.strip().lower() for h in (avoid_hexes or []) if h and h.strip()]
+
+        topic_line = (
+            f"Masukan / tema pengguna: '{clean_q}'."
+            if clean_q
+            else "Mode RANDOM BARU: pilihkan objek benda nyata yang menarik & beragam (kuliner Nusantara, alat musik, flora, fauna, benda sehari-hari, landmark, olahraga)."
+        )
+        system_prompt = (
+            "Kamu adalah ilustrator vektor senior bergaya Twemoji untuk game 'Main Yuk!'. "
+            "Keluarkan HANYA JSON valid {\"icons\": [...]} berisi daftar aset SVG vektor flat berkualitas tinggi dan UNIK."
+        )
+        user_prompt = (
+            f"Buatkan tepat {safe_count} aset SVG vektor custom + metadata yang BENAR-BENAR BARU.\n"
+            f"- {topic_line}\n"
+            "- ATURAN WAJIB ANTI-DUPLIKAT: DILARANG membuat objek/kata yang sudah ada di katalog:\n"
+            f"  * Kata sudah ada: {json.dumps(avoid_n[:180], ensure_ascii=False)}\n"
+            f"  * kode_hex sudah ada: {json.dumps(avoid_h[:180], ensure_ascii=False)}\n"
+            "- Setiap svg_content WAJIB `<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 36 36\">...</svg>` "
+            "berisi 5-12 elemen vektor berlapis (bentuk dasar, bayangan, highlight), berwarna cerah harmonis, "
+            "proporsional di tengah area `3..33`, dan TANPA elemen `<text>`.\n"
+            "- kode_hex memakai prefix `ai_` (misal `ai_angklung`, `ai_komodo`).\n"
+            "Kembalikan JSON valid sesuai skema."
+        )
+        ctx = {
+            "task": "generate_ai_icon_asset_batch",
+            "query": clean_q,
+            "count": safe_count,
+            "avoid_names": avoid_n,
+            "avoid_hexes": avoid_h,
+        }
+        data = self._call_with_schema(
+            system_prompt, user_prompt, ICON_ASSET_BATCH_SCHEMA, ctx
+        )
+        return [
+            self._normalize_ai_svg_item(item, fallback_name=f"objek{idx+1}")
+            for idx, item in enumerate(data.get("icons") or [])
+        ]

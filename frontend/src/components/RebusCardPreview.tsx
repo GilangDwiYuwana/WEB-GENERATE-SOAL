@@ -95,10 +95,15 @@ export function RebusCardPreview({
       ) : (
         <div
           style={{ backgroundColor: bgColor }}
-          className="rounded-xl border border-slate-200 aspect-[980/780] p-4 grid grid-cols-2 grid-rows-2 gap-2 place-items-center overflow-hidden"
+          className={`rounded-xl border border-slate-200 aspect-[980/780] p-4 grid ${
+            rebus.length === 1
+              ? "grid-cols-1 grid-rows-1"
+              : "grid-cols-2 grid-rows-2 gap-2"
+          } place-items-center overflow-hidden`}
           aria-label={`Pratinjau kartu rebus ${rebus.length} sel`}
         >
           {rebus.map((cell, idx) => {
+            const isSingleFull = rebus.length === 1;
             const isThirdOfThree = rebus.length === 3 && idx === 2;
             const icon = cell.ikon_id ? iconsById[cell.ikon_id] : undefined;
             const hex = cell.kode_hex || icon?.kode_hex;
@@ -127,7 +132,11 @@ export function RebusCardPreview({
                       <img
                         src={svgUrl}
                         alt={cell.kata || icon?.kata_utama || "ikon"}
-                        className="h-20 w-20 object-contain"
+                        className={
+                          isSingleFull
+                            ? "h-36 w-36 object-contain"
+                            : "h-20 w-20 object-contain"
+                        }
                       />
                     ) : (
                       <span className="text-xs font-bold text-[#9C1F26]">
@@ -151,7 +160,10 @@ export function RebusCardPreview({
           />
           <span className="font-mono text-[11px]">{bgColor}</span>
           <span className="text-slate-400">·</span>
-          <span className="text-[11px]">980×780 PNG · {rebus.length} sel</span>
+          <span className="text-[11px]">
+            980×780 PNG ·{" "}
+            {rebus.length === 1 ? "1 full gambar" : `${rebus.length} sel`}
+          </span>
         </div>
 
         {onDownloadImage && gambarPath && (

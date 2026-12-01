@@ -7,9 +7,11 @@ from typing import Any
 from backend.core.normalizer import strip_em_dash
 from backend.core.rebus_rules import RuleError, evaluate_cell
 
+_POSITIONS_ID_1 = ["Di tengah kartu"]
 _POSITIONS_ID_3 = ["Di kiri atas", "Di kanan atas", "Di bawah"]
 _POSITIONS_ID_4 = ["Di kiri atas", "Di kanan atas", "Di kiri bawah", "Di kanan bawah"]
 
+_POSITIONS_EN_1 = ["In the center"]
 _POSITIONS_EN_3 = ["At the top left", "At the top right", "At the bottom center"]
 _POSITIONS_EN_4 = [
     "At the top left",
@@ -54,11 +56,14 @@ def build_neutral_visual_description(
         return ""
 
     is_en = (language or "id").lower() == "en"
-    positions = (
-        (_POSITIONS_EN_3 if len(rebus) == 3 else _POSITIONS_EN_4)
-        if is_en
-        else (_POSITIONS_ID_3 if len(rebus) == 3 else _POSITIONS_ID_4)
-    )
+    if len(rebus) == 1:
+        positions = _POSITIONS_EN_1 if is_en else _POSITIONS_ID_1
+    else:
+        positions = (
+            (_POSITIONS_EN_3 if len(rebus) == 3 else _POSITIONS_EN_4)
+            if is_en
+            else (_POSITIONS_ID_3 if len(rebus) == 3 else _POSITIONS_ID_4)
+        )
 
     sentences: list[str] = []
     for idx, cell in enumerate(rebus):

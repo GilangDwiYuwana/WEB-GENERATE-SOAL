@@ -121,6 +121,18 @@ export interface JobSummary {
   jumlah_total?: number;
 }
 
+export type ProgramGameMode =
+  | "game_solo"
+  | "bermain_bersama"
+  | "daily_challenge"
+  | "universal";
+
+export type GayaKomposisiMode =
+  | "simbol_visual"
+  | "teks_warna"
+  | "campuran"
+  | "satu_gambar";
+
 export interface GenerationJob {
   id: number;
   paket_id: number;
@@ -131,6 +143,8 @@ export interface GenerationJob {
   jumlah_bab?: number;
   catatan: string;
   bahasa: string;
+  program_game?: ProgramGameMode | string;
+  gaya_komposisi?: GayaKomposisiMode | string;
   komposisi: Record<string, number> | null;
   llm_usage?: LlmUsageSummary | null;
   status: string;
@@ -153,6 +167,13 @@ export interface RuntimeSettings {
   mode_netral: boolean;
   gaya_warna_ikon?: "natural" | "red_monochrome" | string;
   kesulitan_diizinkan: string[];
+  gemini_model?: string;
+  gemini_available_models?: string[];
+  llm_provider?: string;
+  llm_model?: string;
+  rate_limit_enabled?: boolean;
+  rate_limit_max?: number;
+  rate_limit_window_seconds?: number;
 }
 
 export interface ExistingQuestionItem {

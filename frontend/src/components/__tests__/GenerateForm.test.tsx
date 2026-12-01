@@ -144,7 +144,113 @@ describe("GenerateForm (Layar 1 Atur Ketentuan)", () => {
       bahasa: "id",
       komposisi: { Mudah: 8, Sedang: 8, Sulit: 4 },
       gaya_warna_ikon: "natural",
+      program_game: "universal",
+      gaya_komposisi: "campuran",
     });
+  });
+
+  it("memilih Program Game Main Yuk dan Gaya Komposisi lalu mengirimkannya saat submit", () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <GenerateForm
+        packages={SAMPLE_PACKAGES}
+        submitting={false}
+        error={null}
+        onSubmit={onSubmit}
+      />
+    );
+
+    expect(
+      screen.getByRole("radiogroup", { name: "Program Game Main Yuk" })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("radiogroup", { name: "Gaya Komposisi" })
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("radio", { name: /Daily Challenge/i }));
+    expect(screen.getByText("DAILY")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("radio", { name: /Simbol & Elemen Visual/i })
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Generate Soal/i }));
+
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        program_game: "daily_challenge",
+        gaya_komposisi: "simbol_visual",
+      })
+    );
+  });
+
+  it("mendukung custom jumlah soal, custom kesulitan, gaya Satu Full Gambar, template prompt, dan toggle limit Gemini", () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const onUpdateSettings = vi.fn().mockResolvedValue(undefined);
+    render(
+      <GenerateForm
+        packages={SAMPLE_PACKAGES}
+        submitting={false}
+        error={null}
+        runtimeSettings={{
+          bobot_skor: {
+            per_extra_cell: 3,
+            per_crossed_char: 1,
+            per_added_char: 1,
+            per_ambiguous_icon: 2,
+            extra_words_gt3: 2,
+          },
+          warna_pastel: ["#FDE5C9"],
+          mode_netral: true,
+          kesulitan_diizinkan: ["Mudah", "Sedang", "Sulit"],
+          llm_provider: "gemini",
+          gemini_model: "gemini-3.1-flash-lite",
+          rate_limit_enabled: true,
+          rate_limit_max: 10,
+          rate_limit_window_seconds: 60,
+        }}
+        onUpdateRuntimeSettings={onUpdateSettings}
+        onSubmit={onSubmit}
+      />
+    );
+
+    // Toggle Tanpa Limit Gemini
+    fireEvent.click(screen.getByRole("button", { name: /Tanpa Limit/i }));
+    expect(onUpdateSettings).toHaveBeenCalledWith({ rate_limit_enabled: false });
+
+    // Pilih Custom Jumlah Soal -> 6 soal, 1 bab
+    const jumlahGroup = screen.getByRole("group", { name: "Mode jumlah soal" });
+    fireEvent.click(jumlahGroup.querySelectorAll("button")[3]); // Custom
+    fireEvent.change(screen.getByLabelText("Total Jumlah Soal"), {
+      target: { value: "6" },
+    });
+    fireEvent.change(screen.getByLabelText("Jumlah Bab per Volume"), {
+      target: { value: "1" },
+    });
+
+    // Pilih mode Semua Sulit
+    fireEvent.click(screen.getByRole("button", { name: "Semua Sulit" }));
+    expect((screen.getByLabelText("Sulit") as HTMLInputElement).value).toBe("6");
+
+    // Pilih gaya Satu Full Gambar
+    fireEvent.click(screen.getByRole("radio", { name: /Satu Full Gambar/i }));
+
+    // Pilih template prompt AI
+    fireEvent.change(screen.getByLabelText("Template Prompt:"), {
+      target: {
+        value:
+          "Pilih ungkapan, peribahasa, atau frasa nyata yang menantang untuk level Sulit (3-4 kata). Pastikan setiap jawaban bermakna logis, dikenal luas, dan tidak mengarang kata acak.",
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Generate Soal/i }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jumlah: 6,
+        jumlah_bab: 1,
+        gaya_komposisi: "satu_gambar",
+        komposisi: { Mudah: 0, Sedang: 0, Sulit: 6 },
+      })
+    );
   });
 
   it("otomatis lanjut nomor volume sesuai paket terpilih & menampilkan timer saat submitting", () => {

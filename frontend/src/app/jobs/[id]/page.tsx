@@ -31,6 +31,10 @@ import {
   sendJobToAdmin,
   updateDraft,
 } from "@/lib/api";
+import {
+  getGayaKomposisiLabel,
+  getProgramGameLabel,
+} from "@/lib/generation-options";
 import type {
   DraftItem,
   GenerationJob,
@@ -438,6 +442,12 @@ export default function JobReviewPage() {
                     : job.bahasa === "min"
                       ? "Minangkabau"
                       : "Indonesia"}
+                </span>
+                <span className="inline-flex items-center rounded-full bg-brand-green-light border border-emerald-200 px-2.5 py-0.5 text-xs font-semibold text-brand-green-dark">
+                  {getProgramGameLabel(job.program_game)}
+                </span>
+                <span className="inline-flex items-center rounded-full bg-brand-navy-light px-2.5 py-0.5 text-xs font-semibold text-brand-navy">
+                  {getGayaKomposisiLabel(job.gaya_komposisi)}
                 </span>
                 {job.llm_usage && (
                   <span

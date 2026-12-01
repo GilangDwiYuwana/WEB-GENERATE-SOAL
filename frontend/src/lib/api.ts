@@ -93,6 +93,8 @@ export function createGenerationJob(payload: {
   bahasa: string;
   komposisi?: Record<string, number>;
   gaya_warna_ikon?: "natural" | "red_monochrome" | string;
+  program_game?: string;
+  gaya_komposisi?: string;
 }) {
   return requestJson<{ job: GenerationJob; ringkasan: JobSummary }>(
     "/api/backend/generate",
@@ -291,14 +293,33 @@ export function fetchIcons(query?: string) {
   );
 }
 
-export function generateIconSuggestion(query: string) {
+export function generateIconSuggestion(
+  query: string,
+  mode: "twemoji" | "ai_svg" = "twemoji"
+) {
   return requestJson<{
-    suggestion: Omit<IconItem, "id">;
+    suggestion: Omit<IconItem, "id"> & { svg_content?: string };
     svg_cached: boolean;
     already_exists: boolean;
+    mode?: string;
   }>("/api/backend/icons/generate", {
     method: "POST",
-    body: JSON.stringify({ query }),
+    body: JSON.stringify({ query, mode }),
+  });
+}
+
+export function generateIconBatch(
+  query: string,
+  count: number = 5,
+  useAiSvg: boolean = false
+) {
+  return requestJson<{
+    created: string[];
+    created_count: number;
+    skipped_count: number;
+  }>("/api/backend/icons/generate-batch", {
+    method: "POST",
+    body: JSON.stringify({ query, count, use_ai_svg: useAiSvg }),
   });
 }
 

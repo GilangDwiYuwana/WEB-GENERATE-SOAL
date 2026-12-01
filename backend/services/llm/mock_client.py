@@ -153,8 +153,23 @@ class MockLLMProvider(LLMProvider):
             else:
                 bank = _MOCK_ID_BANK
 
+            target_comp = context.get("target_composition") or {}
+            sulit_only = (
+                int(target_comp.get("Sulit", 0) or 0) > 0
+                and int(target_comp.get("Mudah", 0) or 0) == 0
+                and int(target_comp.get("Sedang", 0) or 0) == 0
+            )
+            ordered_bank = (
+                sorted(
+                    bank,
+                    key=lambda x: (0 if x.get("usulan_kesulitan") == "Sulit" else 1),
+                )
+                if sulit_only
+                else bank
+            )
+
             selected = []
-            for item in bank:
+            for item in ordered_bank:
                 norm = normalize_for_comparison(item["jawaban_utama"])
                 if norm in avoid:
                     continue
@@ -254,6 +269,225 @@ class MockLLMProvider(LLMProvider):
                 },
                 ensure_ascii=False,
             )
+            self._record_usage(est_in, max(1, len(out.split())))
+            return out
+
+        if task == "generate_ai_icon_asset":
+            q = str(context.get("query", "objek")).strip().lower()
+            first_word = "".join(ch for ch in (q.split()[0] if q.split() else "objek") if ch.isalnum()) or "objek"
+            clean_slug = "".join(ch for ch in q.replace(" ", "_") if ch.isalnum() or ch == "_").strip("_")[:24] or first_word
+            if "ketupat" in q:
+                svg = (
+                    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">'
+                    '<path fill="#5C913B" d="M18 3L31 16 18 29 5 16z"/>'
+                    '<path fill="#77B255" d="M18 5L29 16 18 27 7 16z"/>'
+                    '<path fill="#FFCC4D" d="M13 11l10 10-2 2-10-10zm10 0L13 21l-2-2 10-10z"/>'
+                    '<path fill="#C6E5B3" opacity="0.45" d="M18 5l5.5 5.5-5.5 5.5-5.5-5.5z"/>'
+                    '<path fill="#5C913B" d="M16 28h1.5v6H16zm2.5 0H20v6h-1.5z"/>'
+                    "</svg>"
+                )
+            else:
+                svg = (
+                    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">'
+                    '<circle cx="18" cy="18" r="14" fill="#E1E8ED"/>'
+                    '<circle cx="18" cy="18" r="12" fill="#F4900C"/>'
+                    '<ellipse cx="18" cy="19" rx="9.5" ry="8.5" fill="#FFAC33"/>'
+                    '<ellipse cx="15" cy="14" rx="4" ry="2.5" fill="#FFD983" opacity="0.55"/>'
+                    '<path d="M18 8l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z" fill="#DD2E44"/>'
+                    '<path d="M18 10.5l1.6 3.3 3.6.5-2.6 2.5.6 3.6-3.2-1.7-3.2 1.7.6-3.6-2.6-2.5 3.6-.5z" fill="#FFE8B6"/>'
+                    "</svg>"
+                )
+            out = json.dumps(
+                {
+                    "kode_hex": f"ai_{clean_slug}",
+                    "nama_id": first_word,
+                    "kata_utama": first_word,
+                    "nama_en": first_word,
+                    "ambigu": False,
+                    "sinonim": [],
+                    "deskripsi_netral": "ilustrasi objek berlapis warna cerah harmonis dengan detail bayangan dan kilau rapi",
+                    "deskripsi_netral_en": "a layered brightly colored vector illustration with clean shading and highlights",
+                    "tag": ["ai-asset", "custom"],
+                    "svg_content": svg,
+                },
+                ensure_ascii=False,
+            )
+            self._record_usage(est_in, max(1, len(out.split())))
+            return out
+
+        if task in ("suggest_icon_batch", "generate_ai_icon_asset_batch"):
+            q = str(context.get("query", "")).strip()
+            count = max(1, min(15, int(context.get("count", 5) or 5)))
+            avoid_names = {str(n).strip().lower() for n in (context.get("avoid_names") or [])}
+            avoid_hexes = {str(h).strip().lower() for h in (context.get("avoid_hexes") or [])}
+            tokens = [t.strip().lower() for t in q.split(",") if t.strip()]
+            is_svg_batch = task == "generate_ai_icon_asset_batch"
+
+            random_pool = [
+                ("1f34d", "nanas", "pineapple", "buah lonjong kuning bermotif belah ketupat dengan mahkota daun hijau", "yellow diamond-patterned fruit with green leafy crown", ["buah"]),
+                ("1f951", "alpukat", "avocado", "buah hijau berbentuk pir terbelah dengan biji bulat cokelat di tengah", "halved green pear-shaped fruit with round brown pit", ["buah"]),
+                ("1f95d", "kiwi", "kiwi", "potongan oval hijau terang berbiji hitam kecil melingkar", "bright green oval slice dotted with tiny black seeds", ["buah"]),
+                ("1f965", "kelapa", "coconut", "bulatan cokelat berserat terbelah memperlihatkan daging putih", "brown fibrous sphere split open showing white flesh", ["buah"]),
+                ("1f346", "terong", "eggplant", "benda lonjong ungu mengilap dengan kelopak hijau di ujung atas", "glossy purple oblong shape with green cap", ["sayur"]),
+                ("1f955", "wortel", "carrot", "kerucut oranye berujung daun hijau rimbun di bagian atas", "orange tapered root topped with leafy green stems", ["sayur"]),
+                ("1f33d", "jagung", "corn", "tongkol kuning berbiji rapat dibalut kelobot hijau terbuka", "yellow cob of kernels wrapped in parted green husks", ["sayur"]),
+                ("1f966", "brokoli", "broccoli", "tangkai hijau tebal bermahkota kuntum hijau lebat di atasnya", "thick green stalk topped with dense green florets", ["sayur"]),
+                ("1f9c5", "bawang", "onion", "umbi bulat berlapis cokelat keemasan dengan ujung runcing", "round golden-brown layered bulb with pointed tip", ["dapur"]),
+                ("1f95e", "panekuk", "pancake", "tumpukan kue pipih kecokelatan disiram lelehan kuning dan mentega", "stack of golden flat cakes topped with syrup", ["makanan"]),
+                ("1f96f", "bagel", "bagel", "roti cincin keemasan berlubang di tengah dengan taburan wijen", "golden ring-shaped bread sprinkled with seeds", ["makanan"]),
+                ("1f968", "pretzel", "pretzel", "kue simpul kecokelatan berkilau dengan taburan butiran putih", "twisted golden baked knot dotted with white grains", ["makanan"]),
+                ("1f950", "kroisan", "croissant", "kue bulan sabit keemasan berlapis lipatan renyah", "golden crescent pastry with flaky layers", ["makanan"]),
+                ("1f370", "kue", "cake", "potongan segitiga berlapis krim putih dan buah merah di atas", "triangular layered slice with white cream and red topping", ["makanan"]),
+                ("1f369", "donat", "donut", "kue cincin berlapis glasir merah muda bertabur meses warna-warni", "ring pastry coated in pink glaze with colorful sprinkles", ["makanan"]),
+                ("1f36a", "biskuit", "cookie", "keping bulat cokelat keemasan bertabur bintik cokelat gelap", "round golden baked disc studded with dark chips", ["makanan"]),
+                ("1f36b", "cokelat", "chocolate", "batang persegi cokelat tua terbagi petak rapi sebagian terbungkus", "dark brown segmented bar partially wrapped", ["makanan"]),
+                ("1f36f", "madu", "honey", "guci kaca bening berisi cairan keemasan kental dan sendok kayu", "clear pot filled with thick golden liquid", ["makanan"]),
+                ("1f9c0", "keju", "cheese", "potongan baji kuning berlubang bulat berbagai ukuran", "yellow wedge dotted with round holes", ["makanan"]),
+                ("1f99c", "beo", "parrot", "burung berwarna merah cerah bersayap biru kuning dengan paruh lengkung", "bright red bird with blue-yellow wings and curved beak", ["hewan"]),
+                ("1f989", "hantu", "owl", "burung malam cokelat bermata bulat besar dan paruh kecil", "brown nocturnal bird with large round eyes", ["hewan"]),
+                ("1f9a9", "flamingo", "flamingo", "burung berkaki jenjang ramping berwarna merah muda cerah", "tall slender pink wading bird with curved neck", ["hewan"]),
+                ("1f9a2", "angsa", "swan", "unggas putih berleher lengkung anggun dengan paruh oranye", "graceful white waterbird with curved neck", ["hewan"]),
+                ("1f994", "landak", "hedgehog", "hewan kecil cokelat berduri rapat di punggung dan moncong mungil", "small brown creature covered in back spines", ["hewan"]),
+                ("1f998", "kanguru", "kangaroo", "hewan cokelat bertelinga panjang berkaki belakang kuat dan kantung", "brown mammal with strong hind legs and pouch", ["hewan"]),
+                ("1f98f", "badak", "rhino", "hewan besar abu-abu berkulit tebal dengan cula melengkung di hidung", "large grey thick-skinned animal with curved horn", ["hewan"]),
+                ("1f992", "jerapah", "giraffe", "hewan tinggi kuning bercorak cokelat dengan leher sangat panjang", "tall yellow spotted creature with very long neck", ["hewan"]),
+                ("1f993", "zebra", "zebra", "hewan berkaki empat bermotif garis hitam putih di seluruh tubuh", "four-legged animal striped black and white", ["hewan"]),
+                ("1f42c", "lumba", "dolphin", "mamalia laut biru melengkung ramping dengan sirip punggung", "sleek curved blue sea mammal with dorsal fin", ["hewan"]),
+                ("1f422", "penyu", "turtle", "hewan berkaki empat bercangkang hijau kubah bermotif segi enam", "four-legged creature with domed green patterned shell", ["hewan"]),
+                ("1f980", "kepiting", "crab", "hewan laut merah pipih bercapit dua besar di kiri kanan", "flat red sea creature with two large pincers", ["hewan"]),
+                ("1f99e", "lobster", "lobster", "hewan laut merah memanjang berantena panjang dan dua capit", "elongated red crustacean with antennae and claws", ["hewan"]),
+                ("1f419", "gurita", "octopus", "hewan laut bulat merah muda berkaki delapan melengkung", "round pink sea creature with eight curling arms", ["hewan"]),
+                ("1f98b", "kupu", "butterfly", "serangga bersayap lebar simetris biru oranye cerah", "symmetrical insect with broad blue-orange wings", ["hewan"]),
+                ("1f41d", "lebah", "bee", "serangga kecil bergaris kuning hitam dengan sepasang sayap bening", "small yellow-black striped insect with translucent wings", ["hewan"]),
+                ("1f41e", "kumbang", "ladybug", "serangga bulat merah berbintik hitam dengan kepala hitam kecil", "round red insect with black spots", ["hewan"]),
+                ("1f3bb", "biola", "violin", "alat musik gesek kayu cokelat melengkung dengan empat senar", "curved brown wooden stringed instrument", ["musik"]),
+                ("1f3ba", "terompet", "trumpet", "alat musik tiup logam kuning keemasan bercorong lebar", "shiny golden brass wind instrument with flared bell", ["musik"]),
+                ("1f941", "drum", "drum", "tabung merah berlapis selaput putih atas dengan dua pemukul kayu", "red cylindrical percussion instrument with wooden sticks", ["musik"]),
+                ("1f3b7", "saksofon", "saxophone", "alat musik tiup melengkung berwarna emas dengan tombol katup", "curved golden wind instrument with key valves", ["musik"]),
+                ("1f3b8", "gitar", "guitar", "alat musik petik merah berbentuk angka delapan berleher panjang", "red figure-eight stringed instrument with long neck", ["musik"]),
+                ("1f3b9", "piano", "piano", "jajaran tuts hitam putih berselang-seling rapi dalam kotak", "row of alternating black and white musical keys", ["musik"]),
+                ("1f681", "helikopter", "helicopter", "kendaraan udara merah berkabin kaca dan baling-baling atas", "red aircraft with glass cockpit and overhead rotor", ["kendaraan"]),
+                ("1f6f6", "kano", "canoe", "perahu ramping cokelat runcing di kedua ujung dengan dayung", "slender brown pointed boat with paddle", ["kendaraan"]),
+                ("1f6f5", "skuter", "scooter", "kendaraan roda dua ramping berwarna merah dengan setang tegak", "red two-wheeled vehicle with upright handlebar", ["kendaraan"]),
+                ("1f69c", "traktor", "tractor", "kendaraan hijau beroda belakang raksasa dan cerobong kecil", "green vehicle with huge rear wheels", ["kendaraan"]),
+                ("1f691", "ambulans", "ambulance", "mobil putih berpalang merah dengan lampu sirene biru di atap", "white van with red emblem and blue roof light", ["kendaraan"]),
+                ("1f682", "lokomotif", "locomotive", "kereta uap hitam merah berroda besi dan cerobong asap depan", "black and red steam engine with front smokestack", ["kendaraan"]),
+                ("1f3d5", "kemah", "tent", "tenda segitiga oranye terang dengan pintu terbuka di padang", "bright orange triangular shelter pitched outdoors", ["alam"]),
+                ("1f30b", "merapi", "volcano", "gunung kerucut gelap menyemburkan pijar oranye merah di puncak", "dark conical mountain erupting orange glow at peak", ["alam"]),
+                ("1f3dd", "pulau", "island", "gundukan pasir kuning dikelilingi air biru dengan satu pohon palem", "sandy mound surrounded by blue water with palm tree", ["alam"]),
+                ("1f308", "pelangi", "rainbow", "lengkungan tujuh pita warna cerah sejajar di udara", "arc of parallel bright colored bands", ["alam"]),
+                ("1f9ed", "kompas", "compass", "cakram logam bulat berjarum penunjuk arah merah putih", "round metal dial with red and white pointer needle", ["alat"]),
+                ("1f52d", "teleskop", "telescope", "tabung optik panjang di atas kaki tiga menghadap ke atas", "long optical tube mounted on tripod", ["alat"]),
+                ("1f52c", "mikroskop", "microscope", "alat laboratorium berlengan lengkung, lensa, dan meja kaca", "curved laboratory optical instrument with stage", ["alat"]),
+                ("1f9f2", "magnet", "magnet", "batang logam merah berbentuk huruf U dengan kedua ujung perak", "red U-shaped metal bar with silver tips", ["alat"]),
+                ("1f511", "kunci", "key", "batang logam emas berkepala lingkaran dan gerigi di ujung", "golden metal shaft with round bow and notched bit", ["alat"]),
+                ("1f512", "gembok", "lock", "kotak logam kuning dengan lengkungan besi tertutup di atasnya", "yellow metal block with closed steel shackle", ["alat"]),
+                ("1f4a1", "lampu", "bulb", "kubah kaca kuning berpijar dengan pangkal ulir perak", "glowing yellow glass dome with silver screw base", ["alat"]),
+                ("2693", "jangkar", "anchor", "besi biru berat berbentuk kait ganda dengan cincin di atas", "heavy blue iron double-hook with top ring", ["alat"]),
+                ("ai_ketupat", "ketupat", "ketupat", "anyaman belah ketupat hijau kuning berjuntai pita di bawah", "green yellow woven diamond pouch with ribbons", ["budaya"]),
+                ("ai_angklung", "angklung", "angklung", "rangkaian tabung bambu cokelat bertingkat dalam bingkai", "tiered brown bamboo tubes in wooden frame", ["musik"]),
+                ("ai_wayang", "wayang", "puppet", "siluet tokoh tradisional berhias ukiran keemasan dengan tangkai", "ornate golden traditional silhouette figure on rod", ["budaya"]),
+                ("ai_keris", "keris", "dagger", "bilah logam berkelok dengan gagang ukir kayu cokelat", "wavy metal blade with carved brown wooden hilt", ["budaya"]),
+                ("ai_becak", "becak", "trishaw", "kendaraan kayuh beroda tiga dengan tudung kanopi lipat", "three-wheeled pedal carriage with folding canopy", ["kendaraan"]),
+                ("ai_tumpeng", "tumpeng", "ricecone", "kerucut kuning di atas nampan bulat dikelilingi lauk warna-warni", "yellow cone on round platter surrounded by garnishes", ["makanan"]),
+                ("ai_klepon", "klepon", "riceball", "bola hijau mungil bertabur parutan putih di atas daun hijau", "small green spheres coated with white flakes on leaf", ["makanan"]),
+                ("ai_gamelan", "gamelan", "gamelan", "deretan bilah perunggu keemasan di atas kotak kayu berukir", "row of golden bronze bars on carved wooden box", ["musik"]),
+                ("ai_kendang", "kendang", "handdrum", "tabung kayu cembung di tengah berikat tali kulit rapi", "tapered wooden drum laced with leather cords", ["musik"]),
+                ("ai_suling", "suling", "flute", "pipa bambu ramping keemasan berderet lubang tiup sejajar", "slender golden bamboo pipe with aligned finger holes", ["musik"]),
+                ("ai_sasando", "sasando", "sasando", "wadah daun lontar melengkung berjajar dawai halus di tengah", "curved palm leaf resonator with fine strings", ["musik"]),
+                ("ai_caping", "caping", "conicalhat", "penutup kepala kerucut lebar dari anyaman bambu cokelat muda", "wide conical woven light brown hat", ["budaya"]),
+                ("ai_bakul", "bakul", "basket", "wadah anyaman bundar bermulut lebar dengan bingkai kokoh", "round woven container with wide rim", ["alat"]),
+                ("ai_cobek", "cobek", "mortar", "piringan batu kelabu cekung bersama penumbuk melengkung", "concave grey stone dish paired with curved pestle", ["dapur"]),
+                ("ai_kendi", "kendi", "pitcher", "guci tanah liat cokelat kemerahan berleher ramping dan cerat", "reddish-brown clay jug with slender neck and spout", ["alat"]),
+                ("ai_teratai", "teratai", "lotus", "kelopak merah muda berlapis mekar di atas lembaran daun bulat hijau", "layered pink petals blooming over round green pad", ["alam"]),
+                ("ai_melati", "melati", "jasmine", "kuntum putih mungil berkelopak lima di antara daun hijau segar", "tiny white five-petal blooms among green leaves", ["alam"]),
+                ("ai_anggrek", "anggrek", "orchid", "bunga ungu bercorak bintik di pusat kelopak simetris indah", "purple flower with speckled center and symmetric petals", ["alam"]),
+                ("ai_komodo", "komodo", "komodo", "reptil besar cokelat keabu-abuan berekor panjang dan cakar kuat", "large greyish-brown reptile with long tail", ["hewan"]),
+                ("ai_bekantan", "bekantan", "proboscis", "primata cokelat kemerahan berhidung panjang dan ekor panjang", "reddish-brown primate with distinctive long nose", ["hewan"]),
+                ("ai_cendrawasih", "cendrawasih", "paradisebird", "burung hias berbulu kuning jingga panjang menjuntai anggun", "ornate bird with long flowing yellow-orange plumes", ["hewan"]),
+                ("ai_jalak", "jalak", "starling", "burung putih bersih bermata biru cerah dan jambul tegak", "clean white bird with bright blue eye patch and crest", ["hewan"]),
+                ("ai_serabi", "serabi", "pancakeid", "kue bundar tebal putih kecokelatan disiram kuah manis di mangkuk", "thick round white-brown cake served with sweet sauce", ["makanan"]),
+                ("ai_lemper", "lemper", "ricewrap", "gulungan daun hijau memanjang terikat rapi di kedua ujung", "elongated green leaf roll pinned cleanly at both ends", ["makanan"]),
+                ("ai_cendol", "cendol", "icedessert", "gelas tinggi berisi butiran hijau, santan putih, dan sirup cokelat", "tall glass of green droplets, white milk, and brown syrup", ["minuman"]),
+                ("ai_martabak", "martabak", "martabak", "potongan kue tebal kecokelatan berisi cokelat keju di atas piring", "thick golden stuffed pastry wedges on plate", ["makanan"]),
+                ("ai_bambu", "bambu", "bamboo", "batang hijau beruas-ruas tegak dengan beberapa helai daun runcing", "segmented upright green stalks with pointed leaves", ["alam"]),
+                ("ai_rotan", "rotan", "rattan", "gulungan batang lentur keemasan tersusun melingkar rapi", "coiled flexible golden stems arranged neatly", ["alam"]),
+                ("ai_pandan", "pandan", "pandan", "rumpun helai daun panjang hijau pekat berbentuk pita runcing", "cluster of long deep-green ribbon-like pointed leaves", ["alam"]),
+                ("ai_lontar", "lontar", "palmscroll", "kumpulan bilah tipis keemasan terikat benang di tengah", "bundle of thin golden strips bound together at center", ["budaya"]),
+                ("ai_rebana", "rebana", "tambourine", "bingkai bundar kayu cokelat berkeping logam kecil di sekeliling tepi", "round brown wooden frame ringed with small metal jingles", ["musik"]),
+            ]
+
+            def _make_svg(nid: str, idx: int) -> str:
+                palettes = [
+                    ("#5C913B", "#77B255", "#C6E5B3"),
+                    ("#DD2E44", "#EA596E", "#FFCC4D"),
+                    ("#3B88C3", "#55ACEE", "#BBDDF5"),
+                    ("#F4900C", "#FFAC33", "#FFE8B6"),
+                ]
+                c1, c2, c3 = palettes[idx % len(palettes)]
+                return (
+                    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">'
+                    f'<rect x="5" y="5" width="26" height="26" rx="8" fill="{c1}"/>'
+                    f'<circle cx="18" cy="18" r="9.5" fill="{c2}"/>'
+                    f'<ellipse cx="15.5" cy="14.5" rx="4" ry="2.5" fill="{c3}" opacity="0.7"/>'
+                    f'<path d="M18 11l2.2 4.5 4.8.6-3.5 3.4.9 4.8-4.4-2.3-4.4 2.3.9-4.8-3.5-3.4 4.8-.6z" fill="#FFFFFF"/>'
+                    "</svg>"
+                )
+
+            items = []
+            if len(tokens) > 1:
+                for idx, tok in enumerate(tokens):
+                    clean = "".join(ch for ch in tok if ch.isalnum()) or f"objek{idx+1}"
+                    if clean in avoid_names:
+                        continue
+                    pool_item = random_pool[idx % len(random_pool)]
+                    hx = f"ai_{clean}" if is_svg_batch else pool_item[0]
+                    if hx in avoid_hexes:
+                        hx = f"ai_{clean}_{idx+1}"
+                    entry: dict[str, Any] = {
+                        "kode_hex": hx,
+                        "nama_id": clean,
+                        "kata_utama": clean,
+                        "nama_en": clean,
+                        "ambigu": False,
+                        "sinonim": [],
+                        "deskripsi_netral": "ilustrasi objek berwarna cerah harmonis dengan bentuk jelas dan rapi",
+                        "deskripsi_netral_en": "brightly colored object illustration with clean balanced shape",
+                        "tag": ["batch"],
+                    }
+                    if is_svg_batch:
+                        entry["svg_content"] = _make_svg(clean, idx)
+                    items.append(entry)
+                    avoid_names.add(clean)
+                    avoid_hexes.add(hx)
+                    if len(items) >= count:
+                        break
+            else:
+                for idx, (hx, nid, nen, d_id, d_en, tags) in enumerate(random_pool):
+                    if nid in avoid_names or nen in avoid_names:
+                        continue
+                    chosen_hx = f"ai_{nid}" if is_svg_batch else hx
+                    if chosen_hx in avoid_hexes:
+                        continue
+                    entry = {
+                        "kode_hex": chosen_hx,
+                        "nama_id": nid,
+                        "kata_utama": nid,
+                        "nama_en": nen,
+                        "ambigu": False,
+                        "sinonim": [],
+                        "deskripsi_netral": d_id,
+                        "deskripsi_netral_en": d_en,
+                        "tag": tags,
+                    }
+                    if is_svg_batch:
+                        entry["svg_content"] = _make_svg(nid, idx)
+                    items.append(entry)
+                    avoid_names.add(nid)
+                    avoid_hexes.add(chosen_hx)
+                    if len(items) >= count:
+                        break
+            out = json.dumps({"icons": items}, ensure_ascii=False)
             self._record_usage(est_in, max(1, len(out.split())))
             return out
 

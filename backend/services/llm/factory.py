@@ -10,7 +10,10 @@ from backend.services.llm.gemini_client import GeminiProvider
 from backend.services.llm.mock_client import MockLLMProvider
 
 
-def get_llm_provider(config: Mapping[str, object]) -> LLMProvider:
+def get_llm_provider(
+    config: Mapping[str, object],
+    runtime_settings: Mapping[str, object] | None = None,
+) -> LLMProvider:
     provider_name = str(config.get("LLM_PROVIDER", "mock")).strip().lower()
 
     if provider_name == "mock":
@@ -29,9 +32,17 @@ def get_llm_provider(config: Mapping[str, object]) -> LLMProvider:
             if isinstance(raw_fallbacks, (list, tuple)) and raw_fallbacks
             else None
         )
+        override_model = (
+            str(runtime_settings.get("gemini_model") or "").strip()
+            if runtime_settings
+            else ""
+        )
+        chosen_model = override_model or str(
+            config.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
+        )
         return GeminiProvider(
             api_key=str(config.get("GEMINI_API_KEY", "")),
-            model=str(config.get("GEMINI_MODEL", "gemini-3.1-flash-lite")),
+            model=chosen_model,
             fallback_models=fallback_models,
         )
 

@@ -14,24 +14,29 @@ import {
   createGenerationJob,
   fetchJobs,
   fetchPackages,
+  fetchSettings,
+  updateSettings,
 } from "@/lib/api";
-import type { GenerationJob, PackageItem } from "@/lib/types";
+import type { GenerationJob, PackageItem, RuntimeSettings } from "@/lib/types";
 
 export default function HomeAturKetentuanPage() {
   const router = useRouter();
   const [packages, setPackages] = useState<PackageItem[]>([]);
   const [recentJobs, setRecentJobs] = useState<GenerationJob[]>([]);
+  const [runtimeSettings, setRuntimeSettings] =
+    useState<RuntimeSettings | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchPackages(), fetchJobs()])
-      .then(([pkgRes, jobsRes]) => {
+    Promise.all([fetchPackages(), fetchJobs(), fetchSettings()])
+      .then(([pkgRes, jobsRes, settingsRes]) => {
         if (!active) return;
         setPackages(pkgRes.packages || []);
         setRecentJobs(jobsRes.jobs || []);
+        setRuntimeSettings(settingsRes.settings || null);
         setLoadingInitial(false);
       })
       .catch((err) => {
@@ -43,7 +48,22 @@ export default function HomeAturKetentuanPage() {
         );
         setLoadingInitial(false);
       });
-    return () => {
+    async function handleUpdateRuntimeSettings(
+    patch: Partial<RuntimeSettings>
+  ) {
+    try {
+      const res = await updateSettings(patch);
+      setRuntimeSettings(res.settings);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Gagal memperbarui pengaturan model/limit AI."
+      );
+    }
+  }
+
+  return () => {
       active = false;
     };
   }, []);
@@ -62,6 +82,21 @@ export default function HomeAturKetentuanPage() {
       );
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleUpdateRuntimeSettings(
+    patch: Partial<RuntimeSettings>
+  ) {
+    try {
+      const res = await updateSettings(patch);
+      setRuntimeSettings(res.settings);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Gagal memperbarui pengaturan model/limit AI."
+      );
     }
   }
 
@@ -128,6 +163,8 @@ export default function HomeAturKetentuanPage() {
             packages={packages}
             submitting={submitting}
             error={error}
+            runtimeSettings={runtimeSettings}
+            onUpdateRuntimeSettings={handleUpdateRuntimeSettings}
             onSubmit={handleGenerate}
           />
         )}

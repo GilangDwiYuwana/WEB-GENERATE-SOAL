@@ -114,6 +114,8 @@ export default function SettingsPage() {
         bobot_skor: settings.bobot_skor,
         mode_netral: settings.mode_netral,
         kesulitan_diizinkan: settings.kesulitan_diizinkan,
+        gemini_model: settings.gemini_model,
+        rate_limit_enabled: settings.rate_limit_enabled,
       });
       setSettings(res.settings);
       showFeedback("success", "Bobot skor kesulitan dan mode netral berhasil disimpan.");
@@ -316,6 +318,73 @@ export default function SettingsPage() {
                     }
                     className="h-5 w-5 rounded border-slate-300 text-brand-navy mt-1"
                   />
+                </div>
+
+                {/* Pengaturan Model Gemini & Limit */}
+                <div className="rounded-xl border border-[#DCE6CF] bg-studio-banner/50 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-bold text-brand-navy">
+                        Model AI &amp; Batas Limit Permintaan ({(settings.llm_provider || "mock").toUpperCase()})
+                      </p>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        Atur apakah generate soal memakai batas laju ({settings.rate_limit_max ?? 10}x / {settings.rate_limit_window_seconds ?? 60} detik) atau tanpa limit.
+                      </p>
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-brand-ink cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={settings.rate_limit_enabled ?? true}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            rate_limit_enabled: e.target.checked,
+                          })
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-brand-navy"
+                      />
+                      <span>
+                        {settings.rate_limit_enabled ?? true
+                          ? "Pakai Limit (Aktif)"
+                          : "Tanpa Limit (Unlimited)"}
+                      </span>
+                    </label>
+                  </div>
+
+                  {settings.llm_provider === "gemini" && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#DCE6CF]">
+                      <label
+                        htmlFor="settings-gemini-model"
+                        className="text-xs font-semibold text-brand-ink"
+                      >
+                        Model Gemini Aktif
+                      </label>
+                      <select
+                        id="settings-gemini-model"
+                        value={settings.gemini_model || "gemini-3.1-flash-lite"}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            gemini_model: e.target.value,
+                          })
+                        }
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink"
+                      >
+                        {(
+                          settings.gemini_available_models || [
+                            "gemini-3.1-flash-lite",
+                            "gemini-2.5-flash-lite",
+                            "gemini-2.5-flash",
+                            "gemini-3.5-flash-lite",
+                          ]
+                        ).map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

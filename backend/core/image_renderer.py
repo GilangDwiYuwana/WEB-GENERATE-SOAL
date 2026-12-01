@@ -428,13 +428,22 @@ def render_rebus_card(
     font_path: Path | str = DEFAULT_FONT_PATH,
     icons_by_hex: dict[str, dict[str, Any]] | None = None,
     icon_color_mode: str = DEFAULT_ICON_COLOR_MODE,
+    layout_style: str | None = None,
 ) -> RenderResult:
-    """Render kartu soal rebus 980x780 PNG (gaya merah di latar krem, kotak 2x2).
+    """Render kartu soal rebus 980x780 PNG (kotak 2x2 atau 1 gambar penuh).
 
     Bila `jawaban_utama` diberikan, kode memverifikasi bahwa gabungan hasil semua sel
-    sama persis dengan jawaban. Bila tidak sama, gambar TIDAK dibuat (raise ImageRenderError).
+    cocok dengan jawaban. Bila tidak cocok, gambar TIDAK dibuat (raise ImageRenderError).
     """
-    if not rebus or not (3 <= len(rebus) <= 4):
+    is_single_full = layout_style == "satu_gambar" or (
+        layout_style is None and bool(rebus) and len(rebus) == 1
+    )
+    if is_single_full:
+        if not rebus or len(rebus) != 1:
+            raise ImageRenderError(
+                f"Mode 'Satu Full Gambar' membutuhkan tepat 1 sel ikon (diterima {len(rebus or [])})."
+            )
+    elif not rebus or not (3 <= len(rebus) <= 4):
         raise ImageRenderError(
             f"Render otomatis membutuhkan 3 atau 4 sel (diterima {len(rebus or [])})."
         )
@@ -446,17 +455,23 @@ def render_rebus_card(
             icons_by_hex=icons_by_hex,
             icons_by_id=icons_by_id,
             enforce_quality_rules=False,
+            layout_style="satu_gambar" if is_single_full else "grid_2x2",
         )
         if not ok:
             raise ImageRenderError(
-                f"Gambar tidak dibuat karena verifikasi gabungan sel gagal: {' '.join(errs)}"
+                f"Gambar tidak dibuat karena verifikasi sel gagal: {' '.join(errs)}"
             )
 
     chosen_bg = bg_color or BG_COLOR_CREAM
     canvas = Image.new("RGBA", (CANVAS_WIDTH, CANVAS_HEIGHT), chosen_bg)
     draw = ImageDraw.Draw(canvas)
 
-    centers = _cell_centers(len(rebus))
+    if is_single_full:
+        centers = [(CANVAS_WIDTH // 2, CANVAS_HEIGHT // 2, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT)]
+        target_icon_size = 520
+    else:
+        centers = _cell_centers(len(rebus))
+        target_icon_size = ICON_RENDER_SIZE
     renderer_used = "cairosvg"
     icon_count = 0
     letter_cell_counter = 0
@@ -488,10 +503,10 @@ def render_rebus_card(
             else:
                 styled_svg = outline_twemoji_svg_natural(raw_svg)
             icon_img, renderer_used = rasterize_svg_to_image(
-                styled_svg, size=ICON_RENDER_SIZE
+                styled_svg, size=target_icon_size
             )
             icon_img.thumbnail(
-                (ICON_RENDER_SIZE, ICON_RENDER_SIZE), Image.Resampling.LANCZOS
+                (target_icon_size, target_icon_size), Image.Resampling.LANCZOS
             )
 
             ix = int(round(cx - icon_img.width / 2.0))

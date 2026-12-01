@@ -114,6 +114,91 @@ def _build_icon_result_index(
     return plain_index, crossed_index
 
 
+def _solve_single_full_image(
+    jawaban: str,
+    icons: list[dict[str, Any]],
+    *,
+    weights: dict[str, int] | None = None,
+    allow_ambiguous: bool = False,
+    language: str = "id",
+    excluded_hexes: set[str] | None = None,
+    max_candidates: int = 5,
+) -> list[dict[str, Any]]:
+    """Susun kandidat 1 ikon penuh untuk gaya komposisi 'satu_gambar'."""
+    target = normalize_for_comparison(jawaban)
+    if not target or not icons:
+        return []
+
+    blocked = {h.strip().lower() for h in (excluded_hexes or set()) if h}
+    words_norm = [normalize_for_comparison(w) for w in split_words(jawaban)]
+    words_norm = [w for w in words_norm if w]
+
+    icons_by_hex = {
+        str(ic.get("kode_hex", "")).strip().lower(): ic
+        for ic in icons
+        if ic.get("kode_hex")
+    }
+    icons_by_id = {ic.get("id"): ic for ic in icons if ic.get("id") is not None}
+
+    matches: list[dict[str, Any]] = []
+    for ic in icons:
+        if ic.get("ambigu") and not allow_ambiguous:
+            continue
+        hx = str(ic.get("kode_hex", "")).strip().lower()
+        if not hx or hx in blocked:
+            continue
+        kata = _icon_primary_word(ic, language=language)
+        if not kata or len(kata) < 2:
+            continue
+
+        # Skor kecocokan: paling tinggi jika sama persis dengan target atau salah satu kata jawaban
+        pen = 10.0
+        if kata == target:
+            pen = 0.0
+        elif kata in words_norm:
+            pen = 1.0 - min(0.5, len(kata) * 0.05)
+        elif kata in target:
+            pen = 2.5 - min(0.5, len(kata) * 0.05)
+        else:
+            continue
+
+        cell = {
+            "tipe": "ikon",
+            "kode_hex": hx,
+            "kata": kata,
+            "coret": None,
+            "ikon_id": ic.get("id"),
+        }
+        ok, _ = verify_rebus_cells(
+            [cell],
+            jawaban,
+            icons_by_hex=icons_by_hex,
+            icons_by_id=icons_by_id,
+            enforce_quality_rules=True,
+            layout_style="satu_gambar",
+        )
+        if not ok:
+            continue
+
+        diff_score = calculate_difficulty_score(
+            [cell],
+            jawaban,
+            icons_by_id=icons_by_id,
+            icons_by_hex=icons_by_hex,
+            weights=weights,
+        )
+        matches.append(
+            {
+                "rebus": [cell],
+                "penalti": round(pen, 4),
+                "kesulitan_skor": diff_score,
+            }
+        )
+
+    matches.sort(key=lambda x: (x["penalti"], x["rebus"][0]["kode_hex"]))
+    return matches[:max_candidates]
+
+
 def solve_rebus(
     jawaban: str,
     icons: list[dict[str, Any]],
@@ -122,15 +207,29 @@ def solve_rebus(
     allow_ambiguous: bool = False,
     language: str = "id",
     excluded_hexes: set[str] | None = None,
+    composition_style: str = "campuran",
+    target_difficulty: str | None = None,
 ) -> list[dict[str, Any]]:
     """Susun kandidat rebus 3-4 sel deterministik sesuai aturan merah di latar krem.
 
-    Semua kandidat:
+    Semua kandidat (untuk grid 2x2):
     - Memiliki 3 atau 4 sel.
     - Memiliki minimal 1 sel ikon bercoret yang diikuti sel huruf (1-3 huruf).
     - Tidak memakai ikon (`kode_hex`) yang sama dua kali (dan menghindari `excluded_hexes`).
     - Gabungan hasil semua sel sama persis dengan jawaban (tanpa spasi/tanda hubung).
     """
+    effective_allow_ambiguous = allow_ambiguous or (target_difficulty == "Sulit")
+    if composition_style == "satu_gambar":
+        return _solve_single_full_image(
+            jawaban,
+            icons,
+            weights=weights,
+            allow_ambiguous=effective_allow_ambiguous,
+            language=language,
+            excluded_hexes=excluded_hexes,
+            max_candidates=max_candidates,
+        )
+
     target = normalize_for_comparison(jawaban)
     if not target or len(target) < 4 or not icons:
         return []
@@ -151,7 +250,7 @@ def solve_rebus(
 
     plain_index, crossed_index = _build_icon_result_index(
         icons,
-        allow_ambiguous=allow_ambiguous,
+        allow_ambiguous=effective_allow_ambiguous,
         language=language,
         excluded_hexes=excluded_hexes,
     )
@@ -288,7 +387,7 @@ def solve_rebus(
                 jawaban,
                 icons_by_hex=icons_by_hex,
                 icons_by_id=icons_by_id,
-                kesulitan="Sulit" if allow_ambiguous else "Sedang",
+                kesulitan="Sulit" if effective_allow_ambiguous else "Sedang",
                 enforce_quality_rules=True,
             )
             if not ok:
@@ -316,10 +415,18 @@ def solve_rebus(
             )
             # Sedikit preferensi 3 sel dibanding 4 sel bila sama bagusnya
             cell_count_pen = 0.0 if len(clean_cells) == 3 else 0.4
+            letter_count = sum(1 for c in clean_cells if c["tipe"] == "huruf")
+            style_pen = 0.0
+            if composition_style == "simbol_visual":
+                # Utamakan komposisi yang lebih banyak memakai ikon/simbol
+                style_pen = letter_count * 0.45 - icon_count * 0.3
+            elif composition_style == "teks_warna":
+                # Utamakan komposisi yang memadukan elemen teks/huruf lebih menonjol
+                style_pen = -letter_count * 0.35
             solutions.append(
                 {
                     "rebus": clean_cells,
-                    "penalti": round(total_pen + cell_count_pen, 4),
+                    "penalti": round(total_pen + cell_count_pen + style_pen, 4),
                     "kesulitan_skor": diff_score,
                 }
             )
@@ -390,11 +497,21 @@ def solve_rebus(
 
     _dfs(0, [], set(), 0.0, 0)
 
-    solutions.sort(
-        key=lambda x: (
-            x["penalti"],
-            x["kesulitan_skor"],
-            len(x["rebus"]),
+    if target_difficulty == "Sulit":
+        # Untuk level Sulit: prioritaskan komposisi 4 sel & skor kesulitan tinggi namun tetap rapi (penalti rendah)
+        solutions.sort(
+            key=lambda x: (
+                -min(x["kesulitan_skor"], 14),
+                x["penalti"],
+                -len(x["rebus"]),
+            )
         )
-    )
+    else:
+        solutions.sort(
+            key=lambda x: (
+                x["penalti"],
+                x["kesulitan_skor"],
+                len(x["rebus"]),
+            )
+        )
     return solutions[:max_candidates]

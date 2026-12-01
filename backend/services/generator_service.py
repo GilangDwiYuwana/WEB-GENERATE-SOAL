@@ -56,6 +56,22 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 def get_runtime_settings() -> dict[str, Any]:
     """Ambil pengaturan aktif dari tabel settings dengan fallback nilai bawaan."""
     rows = {s.kunci: s.nilai for s in Setting.query.all()}
+    env_provider = str(current_app.config.get("LLM_PROVIDER", "mock")).strip().lower()
+    env_gemini_model = str(
+        current_app.config.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
+    ).strip()
+    configured_gemini_model = str(rows.get("gemini_model") or "").strip() or env_gemini_model
+    rate_limit_enabled_raw = rows.get("rate_limit_enabled")
+    rate_limit_enabled = (
+        True if rate_limit_enabled_raw is None else bool(rate_limit_enabled_raw)
+    )
+    active_model = (
+        configured_gemini_model
+        if env_provider == "gemini"
+        else str(current_app.config.get("ANTHROPIC_MODEL", ""))
+        if env_provider == "anthropic"
+        else "mock-deterministic-v1"
+    )
     return {
         "bobot_skor": rows.get("bobot_skor") or dict(DEFAULT_DIFFICULTY_WEIGHTS),
         "warna_pastel": rows.get("warna_pastel") or list(DEFAULT_PASTEL_COLORS),
@@ -63,6 +79,20 @@ def get_runtime_settings() -> dict[str, Any]:
         "gaya_warna_ikon": str(rows.get("gaya_warna_ikon") or DEFAULT_ICON_COLOR_MODE),
         "kesulitan_diizinkan": rows.get("kesulitan_diizinkan")
         or ["Mudah", "Sedang", "Sulit"],
+        "gemini_model": configured_gemini_model,
+        "gemini_available_models": [
+            "gemini-3.1-flash-lite",
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-flash",
+            "gemini-3.5-flash-lite",
+        ],
+        "llm_provider": env_provider,
+        "llm_model": active_model,
+        "rate_limit_enabled": rate_limit_enabled,
+        "rate_limit_max": int(current_app.config.get("GENERATE_RATE_LIMIT_MAX", 10)),
+        "rate_limit_window_seconds": int(
+            current_app.config.get("GENERATE_RATE_LIMIT_WINDOW_SECONDS", 60)
+        ),
     }
 
 
@@ -107,7 +137,17 @@ def render_draft_image_if_eligible(
         return None
 
     rebus = draft.rebus or []
-    if not (3 <= len(rebus) <= 4):
+    job_style = (
+        getattr(draft.job, "gaya_komposisi", None)
+        if getattr(draft, "job", None) is not None
+        else None
+    )
+    is_single_full = job_style == "satu_gambar" or len(rebus) == 1
+    if is_single_full:
+        if len(rebus) != 1:
+            draft.gambar_path = None
+            return None
+    elif not (3 <= len(rebus) <= 4):
         draft.gambar_path = None
         return None
 
@@ -136,6 +176,7 @@ def render_draft_image_if_eligible(
             font_path=font_path,
             icons_by_hex=icons_by_hex,
             icon_color_mode=chosen_color_mode,
+            layout_style="satu_gambar" if is_single_full else "grid_2x2",
         )
         draft.gambar_path = str(out_path)
         draft.warna_latar = chosen_bg
@@ -185,6 +226,8 @@ def _prepare_rebus_and_materials(
     icons_by_id: dict[int, dict[str, Any]],
     runtime_settings: dict[str, Any],
     excluded_hexes: set[str] | None = None,
+    gaya_komposisi: str = "campuran",
+    target_difficulty: str | None = None,
 ) -> dict[str, Any]:
     """Susun rebus deterministik, bahan deskripsi netral, bahan penjelasan, dan skor (tanpa panggil LLM)."""
     jawaban_utama = normalize_answer_display(jawaban_raw)
@@ -204,9 +247,11 @@ def _prepare_rebus_and_materials(
         icons,
         max_candidates=5,
         weights=bobot_skor,
-        allow_ambiguous=False,
+        allow_ambiguous=(target_difficulty == "Sulit"),
         language=solver_lang,
         excluded_hexes=excluded_hexes,
+        composition_style=gaya_komposisi,
+        target_difficulty=target_difficulty,
     )
     if candidates:
         rebus = candidates[0]["rebus"]
@@ -337,12 +382,13 @@ def revalidate_job_drafts(
         )
         by_bab.setdefault(d.bab or 1, []).append(d)
 
-    # Pemetaan kesulitan dijalankan PER BAB (mis. 2 bab x 10 soal -> tiap bab 4/4/2)
+    # Pemetaan kesulitan dijalankan PER BAB (mengikuti komposisi custom job jika disetel, atau komposisi paket)
+    bab_base_comp = job.komposisi if job.komposisi else package.komposisi
     if reassign_difficulty and drafts:
         for bab_num, bab_drafts in sorted(by_bab.items()):
             bab_target = compute_target_composition(
                 len(bab_drafts),
-                base_composition=package.komposisi if (job.jumlah_bab or 1) > 1 else base_comp,
+                base_composition=bab_base_comp,
                 allowed_levels=package.kesulitan_diizinkan,
             )
             bab_dicts = [
@@ -387,6 +433,11 @@ def revalidate_job_drafts(
     existing_norms = _collect_existing_norms()
     other_job_norms = _collect_other_job_draft_norms(exclude_job_id=job.id)
 
+    layout_style = (
+        "satu_gambar"
+        if getattr(job, "gaya_komposisi", None) == "satu_gambar"
+        else "grid_2x2"
+    )
     for d in drafts:
         sibling_norms = {
             normalize_for_comparison(other.jawaban_utama)
@@ -413,6 +464,7 @@ def revalidate_job_drafts(
             gambar_status=d.gambar_status,
             penjelasan=d.penjelasan,
             kesulitan=d.kesulitan,
+            layout_style="satu_gambar" if (layout_style == "satu_gambar" or len(d.rebus or []) == 1) else "grid_2x2",
         )
 
     db.session.commit()
@@ -426,12 +478,16 @@ def revalidate_job_drafts(
     for bab_num, bab_drafts in sorted(by_bab.items()):
         bab_target = compute_target_composition(
             len(bab_drafts),
-            base_composition=package.komposisi if (job.jumlah_bab or 1) > 1 else base_comp,
+            base_composition=bab_base_comp,
             allowed_levels=package.kesulitan_diizinkan,
         )
         bab_approved = [d.kesulitan for d in bab_drafts if d.status == "disetujui"]
-        plain_quota = validate_plain_icons_quota(
-            [(d.rebus or [], d.kesulitan) for d in bab_drafts if d.status != "ditolak"]
+        plain_quota = (
+            {"status": "lolos", "pesan": "Mode satu gambar penuh aktif.", "jumlah_polos": 0}
+            if layout_style == "satu_gambar"
+            else validate_plain_icons_quota(
+                [(d.rebus or [], d.kesulitan) for d in bab_drafts if d.status != "ditolak"]
+            )
         )
         komposisi_per_bab[str(bab_num)] = {
             "bab": bab_num,
@@ -529,6 +585,9 @@ def _collect_valid_candidates(
     runtime_settings: dict[str, Any],
     llm: LLMProvider,
     initial_excluded_hexes: set[str] | None = None,
+    program_game: str = "universal",
+    gaya_komposisi: str = "campuran",
+    target_composition: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Minta kandidat dari LLM lalu saring secara deterministik (panjang huruf, jumlah kata, unik,
     bisa disusun rebus, dan TANPA pengulangan ikon antar soal dalam 1 volume/job).
@@ -585,6 +644,9 @@ def _collect_valid_candidates(
                 avoid_answers=dynamic_avoid,
                 catatan=round_note,
                 icon_words=available_icon_words,
+                program_game=program_game,
+                gaya_komposisi=gaya_komposisi,
+                target_composition=target_composition,
             )
         except LLMError:
             if (
@@ -619,6 +681,19 @@ def _collect_valid_candidates(
                 and package.kata_min <= kata <= package.kata_maks
             )
 
+            usulan_lvl = str(item.get("usulan_kesulitan") or "Mudah")
+            sulit_only = bool(
+                target_composition
+                and int(target_composition.get("Sulit", 0) or 0) > 0
+                and int(target_composition.get("Mudah", 0) or 0) == 0
+                and int(target_composition.get("Sedang", 0) or 0) == 0
+            )
+            solver_diff = (
+                "Sulit"
+                if (sulit_only or usulan_lvl.strip().lower() == "sulit")
+                else None
+            )
+
             if length_ok:
                 # 1. Prioritas utama: susun rebus HANYA dari ikon yang belum pernah dipakai di job ini
                 prep = _prepare_rebus_and_materials(
@@ -628,8 +703,10 @@ def _collect_valid_candidates(
                     icons_by_id=icons_by_id,
                     runtime_settings=runtime_settings,
                     excluded_hexes=used_job_hexes,
+                    gaya_komposisi=gaya_komposisi,
+                    target_difficulty=solver_diff,
                 )
-                prep["usulan_kesulitan"] = str(item.get("usulan_kesulitan") or "Mudah")
+                prep["usulan_kesulitan"] = usulan_lvl
                 if prep["rebus"]:
                     used_job_hexes.update(_extract_rebus_hexes(prep["rebus"]))
                     accepted_solvable.append(prep)
@@ -644,6 +721,8 @@ def _collect_valid_candidates(
                         icons_by_id=icons_by_id,
                         runtime_settings=runtime_settings,
                         excluded_hexes=None,
+                        gaya_komposisi=gaya_komposisi,
+                        target_difficulty=solver_diff,
                     )
                     prep_any_icon["usulan_kesulitan"] = prep["usulan_kesulitan"]
                     if prep_any_icon["rebus"]:
@@ -654,7 +733,7 @@ def _collect_valid_candidates(
                 fallback_any.append(
                     {
                         "jawaban_utama": jawaban_disp,
-                        "usulan_kesulitan": str(item.get("usulan_kesulitan") or "Mudah"),
+                        "usulan_kesulitan": usulan_lvl,
                     }
                 )
 
@@ -672,6 +751,7 @@ def _collect_valid_candidates(
                 icons_by_id=icons_by_id,
                 runtime_settings=runtime_settings,
                 excluded_hexes=used_job_hexes,
+                gaya_komposisi=gaya_komposisi,
             )
             prep["usulan_kesulitan"] = raw_item["usulan_kesulitan"]
             result.append(prep)
@@ -699,6 +779,8 @@ def generate_job_with_drafts(
     jumlah_bab: int = 1,
     nama_volume: str = "",
     gaya_warna_ikon: str | None = None,
+    program_game: str = "universal",
+    gaya_komposisi: str = "campuran",
 ) -> tuple[GenerationJob, dict[str, Any]]:
     """Alur lengkap generate (mendukung 1 Volume = N Bab x 10 soal & batch LLM hemat kuota)."""
     lang = (bahasa or package.bahasa_konten or "id").strip().lower()
@@ -729,6 +811,12 @@ def generate_job_with_drafts(
     ]
     avoid_answers = list(dict.fromkeys(existing_drafts + existing_answers))
 
+    target_comp = compute_target_composition(
+        jumlah,
+        base_composition=komposisi_override or package.komposisi,
+        allowed_levels=package.kesulitan_diizinkan,
+    )
+
     prepared_list = _collect_valid_candidates(
         package=package,
         tema=tema,
@@ -740,6 +828,9 @@ def generate_job_with_drafts(
         icons_by_id=icons_by_id,
         runtime_settings=runtime_settings,
         llm=llm,
+        program_game=program_game,
+        gaya_komposisi=gaya_komposisi,
+        target_composition=target_comp,
     )
 
     job = GenerationJob(
@@ -750,6 +841,8 @@ def generate_job_with_drafts(
         jumlah_bab=safe_bab,
         catatan=catatan or "",
         bahasa=lang,
+        program_game=program_game,
+        gaya_komposisi=gaya_komposisi,
         komposisi=komposisi_override,
         status="selesai",
     )

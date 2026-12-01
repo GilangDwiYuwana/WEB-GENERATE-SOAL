@@ -18,6 +18,8 @@ class GenerationJob(db.Model):
     jumlah_bab = db.Column(db.Integer, nullable=False, default=1)
     catatan = db.Column(db.Text, nullable=False, default="")
     bahasa = db.Column(db.String(10), nullable=False, default="id")
+    program_game = db.Column(db.String(40), nullable=False, default="universal")
+    gaya_komposisi = db.Column(db.String(40), nullable=False, default="campuran")
     komposisi = db.Column(db.JSON, nullable=True)
     llm_usage = db.Column(db.JSON, nullable=True)
     status = db.Column(db.String(32), nullable=False, default="selesai")
@@ -44,6 +46,8 @@ class GenerationJob(db.Model):
             "jumlah_bab": self.jumlah_bab or 1,
             "catatan": self.catatan,
             "bahasa": self.bahasa,
+            "program_game": self.program_game or "universal",
+            "gaya_komposisi": self.gaya_komposisi or "campuran",
             "komposisi": self.komposisi,
             "llm_usage": self.llm_usage,
             "status": self.status,

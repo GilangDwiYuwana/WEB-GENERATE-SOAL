@@ -193,6 +193,18 @@ def _ensure_schema_columns() -> None:
                     "ALTER TABLE generation_jobs ADD COLUMN nama_volume VARCHAR(100) NOT NULL DEFAULT ''"
                 )
             )
+        if "program_game" not in cols:
+            db.session.execute(
+                text(
+                    "ALTER TABLE generation_jobs ADD COLUMN program_game VARCHAR(40) NOT NULL DEFAULT 'universal'"
+                )
+            )
+        if "gaya_komposisi" not in cols:
+            db.session.execute(
+                text(
+                    "ALTER TABLE generation_jobs ADD COLUMN gaya_komposisi VARCHAR(40) NOT NULL DEFAULT 'campuran'"
+                )
+            )
     db.session.commit()
 
 

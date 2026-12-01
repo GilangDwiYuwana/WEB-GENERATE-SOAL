@@ -148,11 +148,29 @@ def verify_rebus_cells(
     icons_by_id: dict[Any, dict[str, Any]] | None = None,
     kesulitan: str | None = None,
     enforce_quality_rules: bool = True,
+    layout_style: str = "grid_2x2",
 ) -> tuple[bool, list[str]]:
-    """Verifikasi susunan sel rebus 3-4 sel terhadap jawaban_utama dan kriteria mutu."""
+    """Verifikasi susunan sel rebus 3-4 sel (atau 1 sel penuh untuk gaya satu_gambar)."""
     errors: list[str] = []
     if not isinstance(rebus, list) or len(rebus) == 0:
         return False, ["Susunan rebus masih kosong."]
+
+    is_single_full = layout_style == "satu_gambar"
+    if is_single_full:
+        if len(rebus) != 1 or str(rebus[0].get("tipe", "")).strip().lower() != "ikon":
+            return False, ["Gaya 'Satu Full Gambar' wajib berisi tepat 1 sel ikon penuh."]
+        try:
+            kata_ikon = evaluate_cell(rebus[0])
+        except RuleError as exc:
+            return False, [f"Sel ke-1: {exc}"]
+        target_norm = normalize_for_comparison(jawaban_utama)
+        if not target_norm:
+            return False, ["Jawaban utama tidak boleh kosong."]
+        if kata_ikon not in target_norm and target_norm not in kata_ikon:
+            return False, [
+                f"Ikon '{kata_ikon}' tidak merepresentasikan kata pada jawaban '{target_norm}'."
+            ]
+        return True, []
 
     if not (3 <= len(rebus) <= 4):
         errors.append(

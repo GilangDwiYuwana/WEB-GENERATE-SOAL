@@ -20,6 +20,7 @@ from backend.services.admin import (
 from backend.services.generator_service import (
     build_job_export_zip,
     generate_job_with_drafts,
+    get_runtime_settings,
     get_sorted_approved_export_data,
     rerender_job_images,
 )
@@ -74,23 +75,26 @@ def _job_composition_summary(job: GenerationJob) -> dict:
 @jobs_bp.post("/generate")
 @jwt_required()
 def generate_questions():
-    # Batas laju (rate limiting) untuk melindungi biaya pemanggilan LLM
+    # Batas laju (rate limiting) untuk melindungi biaya pemanggilan LLM (dapat diatur limit/tanpa limit di Pengaturan)
+    runtime_settings = get_runtime_settings()
+    rate_limit_enabled = bool(runtime_settings.get("rate_limit_enabled", True))
     max_req = int(current_app.config.get("GENERATE_RATE_LIMIT_MAX", 10))
     window_sec = int(current_app.config.get("GENERATE_RATE_LIMIT_WINDOW_SECONDS", 60))
-    limiter_key = f"user:{get_jwt_identity() or request.remote_addr}"
-    allowed, remaining, retry_after = generate_rate_limiter.check(
-        limiter_key, max_requests=max_req, window_seconds=window_sec
-    )
-    if not allowed:
-        resp = jsonify(
-            {
-                "error": f"Terlalu banyak permintaan generate. Silakan coba lagi dalam {retry_after} detik.",
-                "retry_after": retry_after,
-            }
+    if rate_limit_enabled and max_req > 0:
+        limiter_key = f"user:{get_jwt_identity() or request.remote_addr}"
+        allowed, remaining, retry_after = generate_rate_limiter.check(
+            limiter_key, max_requests=max_req, window_seconds=window_sec
         )
-        resp.status_code = 429
-        resp.headers["Retry-After"] = str(retry_after)
-        return resp
+        if not allowed:
+            resp = jsonify(
+                {
+                    "error": f"Terlalu banyak permintaan generate. Silakan coba lagi dalam {retry_after} detik.",
+                    "retry_after": retry_after,
+                }
+            )
+            resp.status_code = 429
+            resp.headers["Retry-After"] = str(retry_after)
+            return resp
 
     data = request.get_json(silent=True) or {}
     paket_id = data.get("paket_id")
@@ -119,9 +123,30 @@ def generate_questions():
     bahasa = data.get("bahasa")
     komposisi_override = data.get("komposisi")
     gaya_warna_ikon = data.get("gaya_warna_ikon")
+    program_game = str(data.get("program_game") or "universal").strip().lower()
+    gaya_komposisi = str(data.get("gaya_komposisi") or "campuran").strip().lower()
+
+    if program_game not in ("game_solo", "bermain_bersama", "daily_challenge", "universal"):
+        return (
+            jsonify(
+                {
+                    "error": "program_game harus 'game_solo', 'bermain_bersama', 'daily_challenge', atau 'universal'."
+                }
+            ),
+            400,
+        )
+    if gaya_komposisi not in ("simbol_visual", "teks_warna", "campuran", "satu_gambar"):
+        return (
+            jsonify(
+                {
+                    "error": "gaya_komposisi harus 'simbol_visual', 'teks_warna', 'campuran', atau 'satu_gambar'."
+                }
+            ),
+            400,
+        )
 
     try:
-        llm = get_llm_provider(current_app.config)
+        llm = get_llm_provider(current_app.config, runtime_settings=runtime_settings)
         job, summary = generate_job_with_drafts(
             package=package,
             tema=tema,
@@ -133,6 +158,8 @@ def generate_questions():
             jumlah_bab=jumlah_bab,
             nama_volume=nama_volume,
             gaya_warna_ikon=str(gaya_warna_ikon).strip() if gaya_warna_ikon else None,
+            program_game=program_game,
+            gaya_komposisi=gaya_komposisi,
         )
     except LLMError as exc:
         return jsonify({"error": f"Gagal memanggil AI: {exc}"}), 502

@@ -11,7 +11,7 @@ from werkzeug.exceptions import HTTPException
 from backend.config import Config
 from backend.extensions import cors, db, jwt
 from backend.routes import ALL_BLUEPRINTS
-from backend.seeds.seed_db import seed_all
+from backend.seeds.seed_db import _ensure_schema_columns, seed_all
 
 
 def _configure_logging(app: Flask) -> None:
@@ -76,6 +76,9 @@ def create_app(
 
     if auto_seed:
         seed_all(app)
+    else:
+        with app.app_context():
+            _ensure_schema_columns()
 
     return app
 

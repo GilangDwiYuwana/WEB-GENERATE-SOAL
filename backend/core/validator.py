@@ -129,6 +129,7 @@ def validate_rebus_rules(
     icons_by_hex: dict[str, dict[str, Any]] | None = None,
     icons_by_id: dict[Any, dict[str, Any]] | None = None,
     kesulitan: str | None = None,
+    layout_style: str = "grid_2x2",
 ) -> dict[str, Any]:
     if gambar_status == "gambar_manual":
         return _rule_result(
@@ -149,6 +150,7 @@ def validate_rebus_rules(
         icons_by_id=icons_by_id,
         kesulitan=kesulitan,
         enforce_quality_rules=True,
+        layout_style=layout_style,
     )
     if not ok:
         return _rule_result("gagal", " ".join(errors), galat=errors)
@@ -412,6 +414,7 @@ def validate_draft(
     gambar_status: str = "otomatis",
     penjelasan: str = "",
     kesulitan: str | None = None,
+    layout_style: str = "grid_2x2",
 ) -> dict[str, Any]:
     """Jalankan aturan 1-6 pada satu draf dan kembalikan laporan validasi lengkap."""
     r1 = validate_answer_format(jawaban_utama)
@@ -424,6 +427,7 @@ def validate_draft(
         icons_by_hex=icons_by_hex,
         icons_by_id=icons_by_id,
         kesulitan=kesulitan,
+        layout_style=layout_style,
     )
     r5 = validate_no_leak(
         jawaban_utama=jawaban_utama,
