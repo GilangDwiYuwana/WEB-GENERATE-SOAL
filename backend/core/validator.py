@@ -227,6 +227,8 @@ def validate_no_leak(
                     names_to_check.append(str(icon["kata_utama"]))
                 if icon.get("nama_id"):
                     names_to_check.append(str(icon["nama_id"]))
+                if cell.get("bahasa_ikon") == "en" and icon.get("nama_en"):
+                    names_to_check.append(str(icon["nama_en"]))
                 if cell.get("kata"):
                     names_to_check.append(str(cell["kata"]))
 

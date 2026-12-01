@@ -19,6 +19,7 @@ from backend.core.difficulty import (
 )
 from backend.core.image_renderer import (
     BG_COLOR_CREAM,
+    DEFAULT_ICON_COLOR_MODE,
     DEFAULT_PASTEL_COLORS,
     ImageRenderError,
     render_rebus_card,
@@ -59,6 +60,7 @@ def get_runtime_settings() -> dict[str, Any]:
         "bobot_skor": rows.get("bobot_skor") or dict(DEFAULT_DIFFICULTY_WEIGHTS),
         "warna_pastel": rows.get("warna_pastel") or list(DEFAULT_PASTEL_COLORS),
         "mode_netral": bool(rows.get("mode_netral", True)),
+        "gaya_warna_ikon": str(rows.get("gaya_warna_ikon") or DEFAULT_ICON_COLOR_MODE),
         "kesulitan_diizinkan": rows.get("kesulitan_diizinkan")
         or ["Mudah", "Sedang", "Sulit"],
     }
@@ -97,8 +99,9 @@ def render_draft_image_if_eligible(
     icons_by_id: dict[int, dict[str, Any]] | None = None,
     pastel_colors: list[str] | None = None,
     bg_color: str | None = None,
+    icon_color_mode: str | None = None,
 ) -> Path | None:
-    """Render PNG 980x780 (gaya merah di latar krem 2x2) bila susunan 3-4 sel terverifikasi cocok."""
+    """Render PNG 980x780 (kotak 2x2) bila susunan 3-4 sel terverifikasi cocok."""
     if draft.gambar_status == "gambar_manual":
         draft.gambar_path = None
         return None
@@ -116,6 +119,7 @@ def render_draft_image_if_eligible(
         for ic in icons_by_id.values()
     }
     chosen_bg = bg_color or draft.warna_latar or BG_COLOR_CREAM
+    chosen_color_mode = icon_color_mode or get_runtime_settings()["gaya_warna_ikon"]
 
     images_dir, cache_dir, font_path = _image_render_dirs()
     filename = f"draft_{draft.id}_{slugify_filename(draft.jawaban_utama or 'soal')}"
@@ -131,6 +135,7 @@ def render_draft_image_if_eligible(
             cache_dir=cache_dir,
             font_path=font_path,
             icons_by_hex=icons_by_hex,
+            icon_color_mode=chosen_color_mode,
         )
         draft.gambar_path = str(out_path)
         draft.warna_latar = chosen_bg
@@ -179,6 +184,7 @@ def _prepare_rebus_and_materials(
     icons: list[dict[str, Any]],
     icons_by_id: dict[int, dict[str, Any]],
     runtime_settings: dict[str, Any],
+    excluded_hexes: set[str] | None = None,
 ) -> dict[str, Any]:
     """Susun rebus deterministik, bahan deskripsi netral, bahan penjelasan, dan skor (tanpa panggil LLM)."""
     jawaban_utama = normalize_answer_display(jawaban_raw)
@@ -190,7 +196,9 @@ def _prepare_rebus_and_materials(
         str(ic.get("kode_hex", "")).strip().lower(): ic
         for ic in icons_by_id.values()
     }
-    solver_lang = "en" if (bahasa or "id").strip().lower() == "en" else "id"
+    lang_clean = (bahasa or "id").strip().lower()
+    solver_lang = "mix" if lang_clean == "mix" else ("en" if lang_clean == "en" else "id")
+    text_lang = "en" if lang_clean == "en" else "id"
     candidates = solve_rebus(
         jawaban_utama,
         icons,
@@ -198,6 +206,7 @@ def _prepare_rebus_and_materials(
         weights=bobot_skor,
         allow_ambiguous=False,
         language=solver_lang,
+        excluded_hexes=excluded_hexes,
     )
     if candidates:
         rebus = candidates[0]["rebus"]
@@ -206,7 +215,7 @@ def _prepare_rebus_and_materials(
             rebus,
             icons_by_id=icons_by_id,
             icons_by_hex=icons_by_hex,
-            language=solver_lang,
+            language=text_lang,
             neutral_mode=neutral_mode,
         )
         penjelasan_bahan = build_explanation(
@@ -214,7 +223,7 @@ def _prepare_rebus_and_materials(
             jawaban_utama,
             icons_by_id=icons_by_id,
             icons_by_hex=icons_by_hex,
-            language=solver_lang,
+            language=text_lang,
         )
     else:
         gambar_status = "butuh_susunan_manual"
@@ -291,16 +300,19 @@ def _collect_other_job_draft_norms(exclude_job_id: int | None = None) -> set[str
 
 
 def revalidate_job_drafts(
-    job: GenerationJob, *, reassign_difficulty: bool = True
+    job: GenerationJob,
+    *,
+    reassign_difficulty: bool = True,
+    renumber_by_level: bool | None = None,
 ) -> dict[str, Any]:
-    """Hitung ulang skor, pemetaan kesulitan per Bab & total, dan validator 7 aturan."""
+    """Hitung ulang skor, pemetaan kesulitan per Bab, penomoran #1..#N per Bab sesuai level, dan validator 7 aturan."""
     package = job.paket
     runtime_settings = get_runtime_settings()
     _, icons_by_id = load_icon_catalog()
     bobot_skor = runtime_settings["bobot_skor"]
     neutral_mode = runtime_settings["mode_netral"]
 
-    drafts = Draft.query.filter_by(job_id=job.id).order_by(Draft.bab, Draft.urutan).all()
+    drafts = Draft.query.filter_by(job_id=job.id).order_by(Draft.bab, Draft.urutan, Draft.id).all()
 
     base_comp = job.komposisi or package.komposisi
     target_comp = compute_target_composition(
@@ -352,6 +364,25 @@ def revalidate_job_drafts(
             for d in bab_drafts:
                 if not d.kesulitan_manual:
                     d.kesulitan = assigned_by_id.get(d.id, d.kesulitan)
+
+    # Urutkan soal sesuai level (Mudah -> Sedang -> Sulit) dan nomori ulang #1..#N per Bab
+    should_renumber = (
+        reassign_difficulty if renumber_by_level is None else bool(renumber_by_level)
+    )
+    if should_renumber and drafts:
+        allowed_order = package.kesulitan_diizinkan or ["Mudah", "Sedang", "Sulit"]
+        level_rank = {lvl: idx for idx, lvl in enumerate(allowed_order)}
+        for bab_num, bab_drafts in sorted(by_bab.items()):
+            bab_drafts.sort(
+                key=lambda d: (
+                    level_rank.get(d.kesulitan, 99),
+                    int(d.kesulitan_skor or 0),
+                    int(d.urutan or 0),
+                    int(d.id or 0),
+                )
+            )
+            for pos, d in enumerate(bab_drafts, start=1):
+                d.urutan = pos
 
     existing_norms = _collect_existing_norms()
     other_job_norms = _collect_other_job_draft_norms(exclude_job_id=job.id)
@@ -442,6 +473,49 @@ def _merge_llm_usage(
     }
 
 
+def _extract_rebus_hexes(rebus: list[dict[str, Any]] | None) -> set[str]:
+    return {
+        str(c.get("kode_hex", "")).strip().lower()
+        for c in (rebus or [])
+        if str(c.get("tipe", "")).strip().lower() == "ikon" and c.get("kode_hex")
+    }
+
+
+def _build_available_icon_words(
+    icons: list[dict[str, Any]],
+    bahasa: str,
+    excluded_hexes: set[str],
+) -> list[str]:
+    lang_clean = (bahasa or "id").strip().lower()
+    raw_words: set[str] = set()
+    for ic in icons:
+        if ic.get("ambigu"):
+            continue
+        hx = str(ic.get("kode_hex", "")).strip().lower()
+        if hx in excluded_hexes:
+            continue
+        if lang_clean == "mix":
+            w_id = normalize_for_comparison(
+                str(ic.get("kata_utama") or ic.get("nama_id") or "")
+            )
+            w_en = normalize_for_comparison(str(ic.get("nama_en") or ""))
+            if w_id:
+                raw_words.add(w_id)
+            if w_en:
+                raw_words.add(w_en)
+        elif lang_clean == "en":
+            w_en = normalize_for_comparison(str(ic.get("nama_en") or ""))
+            if w_en:
+                raw_words.add(w_en)
+        else:
+            w_id = normalize_for_comparison(
+                str(ic.get("kata_utama") or ic.get("nama_id") or "")
+            )
+            if w_id:
+                raw_words.add(w_id)
+    return sorted(raw_words)
+
+
 def _collect_valid_candidates(
     *,
     package: Package,
@@ -454,30 +528,14 @@ def _collect_valid_candidates(
     icons_by_id: dict[int, dict[str, Any]],
     runtime_settings: dict[str, Any],
     llm: LLMProvider,
+    initial_excluded_hexes: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Minta kandidat dari LLM lalu saring secara deterministik (panjang huruf, jumlah kata, unik, dan bisa disusun rebus).
-
-    Mengambil kandidat ekstra (oversampling) per panggilan agar tetap hemat kuota RPM Gemini
-    sekaligus memastikan jawaban yang melebihi batas huruf paket atau tidak bisa disusun
-    menjadi 3-4 sel rebus otomatis langsung tersingkir sebelum menjadi draf.
+    """Minta kandidat dari LLM lalu saring secara deterministik (panjang huruf, jumlah kata, unik,
+    bisa disusun rebus, dan TANPA pengulangan ikon antar soal dalam 1 volume/job).
     """
-    is_en = (bahasa or "id").strip().lower() == "en"
-    icon_words = sorted(
-        {
-            normalize_for_comparison(
-                str(ic.get("nama_en") or "")
-                if is_en
-                else str(ic.get("kata_utama") or ic.get("nama_id") or "")
-            )
-            for ic in icons
-            if not ic.get("ambigu")
-            and normalize_for_comparison(
-                str(ic.get("nama_en") or "")
-                if is_en
-                else str(ic.get("kata_utama") or ic.get("nama_id") or "")
-            )
-        }
-    )
+    used_job_hexes: set[str] = {
+        h.strip().lower() for h in (initial_excluded_hexes or set()) if h
+    }
 
     seen_norms: set[str] = {
         normalize_for_comparison(ans) for ans in avoid_answers if ans
@@ -485,31 +543,35 @@ def _collect_valid_candidates(
     dynamic_avoid: list[str] = list(avoid_answers)
 
     accepted_solvable: list[dict[str, Any]] = []
+    fallback_reused_icon: list[dict[str, Any]] = []
     fallback_valid_length: list[dict[str, Any]] = []
     fallback_any: list[dict[str, Any]] = []
 
     is_mock = getattr(llm, "provider_name", "") == "mock"
-    max_rounds = 1 if is_mock else 3
+    max_rounds = 1 if is_mock else 4
 
     for round_idx in range(max_rounds):
         needed = jumlah - len(accepted_solvable)
         if needed <= 0:
             break
 
+        available_icon_words = _build_available_icon_words(
+            icons, bahasa, used_job_hexes
+        )
+
         if is_mock:
-            ask_count = needed
+            ask_count = min(27, needed + 7)
         elif round_idx == 0:
-            ask_count = min(55, max(jumlah + 12, int(jumlah * 2.2)))
+            ask_count = min(55, max(jumlah + 15, int(jumlah * 2.4)))
         else:
-            ask_count = min(45, max(needed * 3, 12))
+            ask_count = min(45, max(needed * 3, 14))
 
         round_note = catatan or ""
         if round_idx > 0:
             round_note = (
                 f"{round_note}\n"
-                f"PERHATIAN: Beberapa usulan sebelumnya melebihi {package.batas_huruf} huruf "
-                "atau sulit disusun dari katalog ikon. Berikan frasa lebih pendek (8-13 huruf) "
-                "yang erat dengan kata benda katalog ikon."
+                f"PERHATIAN: Pastikan panjang <= {package.batas_huruf} huruf (idealnya 8-13 huruf) "
+                "dan HANYA gunakan kata benda dari daftar ikon yang tersisa agar tidak ada ikon yang terulang."
             ).strip()
 
         try:
@@ -522,14 +584,19 @@ def _collect_valid_candidates(
                 bahasa=bahasa,
                 avoid_answers=dynamic_avoid,
                 catatan=round_note,
-                icon_words=icon_words,
+                icon_words=available_icon_words,
             )
         except LLMError:
-            if accepted_solvable or fallback_valid_length or fallback_any:
+            if (
+                accepted_solvable
+                or fallback_reused_icon
+                or fallback_valid_length
+                or fallback_any
+            ):
                 logger.warning(
                     "Ronde tambahan kandidat #%d gagal; memakai %d kandidat yang sudah terkumpul.",
                     round_idx + 1,
-                    len(accepted_solvable) + len(fallback_valid_length),
+                    len(accepted_solvable) + len(fallback_reused_icon),
                 )
                 break
             raise
@@ -553,20 +620,36 @@ def _collect_valid_candidates(
             )
 
             if length_ok:
+                # 1. Prioritas utama: susun rebus HANYA dari ikon yang belum pernah dipakai di job ini
                 prep = _prepare_rebus_and_materials(
                     jawaban_raw=jawaban_disp,
                     bahasa=bahasa,
                     icons=icons,
                     icons_by_id=icons_by_id,
                     runtime_settings=runtime_settings,
+                    excluded_hexes=used_job_hexes,
                 )
                 prep["usulan_kesulitan"] = str(item.get("usulan_kesulitan") or "Mudah")
                 if prep["rebus"]:
+                    used_job_hexes.update(_extract_rebus_hexes(prep["rebus"]))
                     accepted_solvable.append(prep)
                     if len(accepted_solvable) >= jumlah:
                         break
                 else:
-                    fallback_valid_length.append(prep)
+                    # Simpan cadangan bila memang butuh ikon ulang (hanya dipakai jika katalog habis)
+                    prep_any_icon = _prepare_rebus_and_materials(
+                        jawaban_raw=jawaban_disp,
+                        bahasa=bahasa,
+                        icons=icons,
+                        icons_by_id=icons_by_id,
+                        runtime_settings=runtime_settings,
+                        excluded_hexes=None,
+                    )
+                    prep_any_icon["usulan_kesulitan"] = prep["usulan_kesulitan"]
+                    if prep_any_icon["rebus"]:
+                        fallback_reused_icon.append(prep_any_icon)
+                    else:
+                        fallback_valid_length.append(prep)
             else:
                 fallback_any.append(
                     {
@@ -576,6 +659,8 @@ def _collect_valid_candidates(
                 )
 
     result = list(accepted_solvable[:jumlah])
+    if len(result) < jumlah and fallback_reused_icon:
+        result.extend(fallback_reused_icon[: jumlah - len(result)])
     if len(result) < jumlah and fallback_valid_length:
         result.extend(fallback_valid_length[: jumlah - len(result)])
     if len(result) < jumlah and fallback_any:
@@ -586,16 +671,18 @@ def _collect_valid_candidates(
                 icons=icons,
                 icons_by_id=icons_by_id,
                 runtime_settings=runtime_settings,
+                excluded_hexes=used_job_hexes,
             )
             prep["usulan_kesulitan"] = raw_item["usulan_kesulitan"]
             result.append(prep)
 
     logger.info(
-        "Penyaringan kandidat selesai: diminta=%d, lolos_rebus=%d, fallback_panjang=%d, fallback_lain=%d",
+        "Penyaringan kandidat selesai: diminta=%d, ikon_unik=%d, total_ikon_terpakai=%d, fallback_ikon=%d, fallback_panjang=%d",
         jumlah,
         len(accepted_solvable),
+        len(used_job_hexes),
+        len(fallback_reused_icon),
         len(fallback_valid_length),
-        len(fallback_any),
     )
     return result
 
@@ -611,6 +698,7 @@ def generate_job_with_drafts(
     llm: LLMProvider,
     jumlah_bab: int = 1,
     nama_volume: str = "",
+    gaya_warna_ikon: str | None = None,
 ) -> tuple[GenerationJob, dict[str, Any]]:
     """Alur lengkap generate (mendukung 1 Volume = N Bab x 10 soal & batch LLM hemat kuota)."""
     lang = (bahasa or package.bahasa_konten or "id").strip().lower()
@@ -633,8 +721,13 @@ def generate_job_with_drafts(
     existing_answers = [
         row[0] for row in db.session.query(ExistingQuestion.jawaban).all()
     ]
-    existing_drafts = [row[0] for row in db.session.query(Draft.jawaban_utama).all()]
-    avoid_answers = list(dict.fromkeys(existing_answers + existing_drafts))
+    existing_drafts = [
+        row[0]
+        for row in db.session.query(Draft.jawaban_utama)
+        .order_by(Draft.id.desc())
+        .all()
+    ]
+    avoid_answers = list(dict.fromkeys(existing_drafts + existing_answers))
 
     prepared_list = _collect_valid_candidates(
         package=package,
@@ -728,14 +821,20 @@ def generate_job_with_drafts(
 
     db.session.flush()
 
+    chosen_icon_color = (
+        gaya_warna_ikon or runtime_settings.get("gaya_warna_ikon") or DEFAULT_ICON_COLOR_MODE
+    )
     for draft in created_drafts:
         render_draft_image_if_eligible(
-            draft, icons_by_id=icons_by_id, pastel_colors=palette
+            draft,
+            icons_by_id=icons_by_id,
+            pastel_colors=palette,
+            icon_color_mode=chosen_icon_color,
         )
 
     job.llm_usage = llm.get_usage_summary()
     db.session.commit()
-    summary = revalidate_job_drafts(job, reassign_difficulty=True)
+    summary = revalidate_job_drafts(job, reassign_difficulty=True, renumber_by_level=True)
 
     # Auto-repair otomatis bila ada draf dengan petunjuk bocor atau deskripsi netral bocor
     for _repair_round in range(2):
@@ -763,7 +862,7 @@ def generate_job_with_drafts(
                 ]
                 leaked_payload.append(
                     {
-                        "urutan": d.urutan,
+                        "urutan": d.id,
                         "jawaban_utama": d.jawaban_utama,
                         "petunjuk_lama": d.petunjuk,
                         "kata_terlarang": forbidden,
@@ -779,15 +878,17 @@ def generate_job_with_drafts(
                     leaked_items=leaked_payload, bahasa=lang
                 )
                 for d in created_drafts:
-                    if d.urutan in repaired_map:
-                        d.petunjuk = repaired_map[d.urutan]
+                    if d.id in repaired_map:
+                        d.petunjuk = repaired_map[d.id]
                 job.llm_usage = llm.get_usage_summary()
             except LLMError as exc:
                 logger.warning("Auto-repair petunjuk bocor gagal: %s", exc)
                 break
 
         db.session.commit()
-        summary = revalidate_job_drafts(job, reassign_difficulty=False)
+        summary = revalidate_job_drafts(
+            job, reassign_difficulty=False, renumber_by_level=False
+        )
 
     logger.info(
         "Job #%d selesai: %d draf (%d bab), panggilan LLM=%s, token=%s",
@@ -815,12 +916,32 @@ def regenerate_single_draft(
     existing_answers = [
         row[0] for row in db.session.query(ExistingQuestion.jawaban).all()
     ]
-    all_draft_answers = [row[0] for row in db.session.query(Draft.jawaban_utama).all()]
-    avoid_answers = list(dict.fromkeys(existing_answers + all_draft_answers))
+    same_job_answers = [
+        row[0]
+        for row in db.session.query(Draft.jawaban_utama)
+        .filter(Draft.job_id == job.id)
+        .order_by(Draft.id.desc())
+        .all()
+    ]
+    other_draft_answers = [
+        row[0]
+        for row in db.session.query(Draft.jawaban_utama)
+        .filter(Draft.job_id != job.id)
+        .order_by(Draft.id.desc())
+        .all()
+    ]
+    avoid_answers = list(
+        dict.fromkeys(same_job_answers + other_draft_answers + existing_answers)
+    )
 
     catatan = job.catatan
     if catatan_tambahan:
         catatan = f"{catatan}\n{catatan_tambahan}".strip()
+
+    sibling_hexes: set[str] = set()
+    for other in job.drafts:
+        if other.id != draft.id:
+            sibling_hexes.update(_extract_rebus_hexes(other.rebus))
 
     candidates = _collect_valid_candidates(
         package=package,
@@ -833,6 +954,7 @@ def regenerate_single_draft(
         icons_by_id=icons_by_id,
         runtime_settings=runtime_settings,
         llm=llm,
+        initial_excluded_hexes=sibling_hexes,
     )
     if not candidates:
         raise LLMError("AI tidak menghasilkan kandidat pengganti yang baru.")
@@ -866,8 +988,77 @@ def regenerate_single_draft(
     job.llm_usage = _merge_llm_usage(job.llm_usage, llm.get_usage_summary())
 
     db.session.commit()
-    summary = revalidate_job_drafts(job, reassign_difficulty=True)
+    summary = revalidate_job_drafts(job, reassign_difficulty=True, renumber_by_level=True)
     return draft, summary
+
+
+def move_draft_position(
+    draft: Draft,
+    *,
+    direction: str | None = None,
+    target_bab: int | None = None,
+) -> tuple[Draft, dict[str, Any]]:
+    """Pindahkan posisi soal (naik/turun urutan dalam bab atau pindah ke bab lain) dan rapikan nomor #1..#N per bab."""
+    job = draft.job
+    if not job:
+        raise ValueError("Job untuk draf tidak ditemukan.")
+
+    current_bab = int(draft.bab or 1)
+    if target_bab is not None and int(target_bab) != current_bab:
+        new_bab = max(1, min(10, int(target_bab)))
+        if new_bab > (job.jumlah_bab or 1):
+            job.jumlah_bab = new_bab
+        draft.bab = new_bab
+        draft.urutan = 9999
+        db.session.commit()
+        summary = revalidate_job_drafts(
+            job, reassign_difficulty=False, renumber_by_level=True
+        )
+        db.session.refresh(draft)
+        return draft, summary
+
+    dir_clean = (direction or "").strip().lower()
+    if dir_clean in ("up", "down"):
+        siblings = (
+            Draft.query.filter_by(job_id=job.id, bab=current_bab)
+            .order_by(Draft.urutan, Draft.id)
+            .all()
+        )
+        idx = next((i for i, d in enumerate(siblings) if d.id == draft.id), -1)
+        if idx != -1:
+            swap_idx = idx - 1 if dir_clean == "up" else idx + 1
+            if 0 <= swap_idx < len(siblings):
+                siblings[idx], siblings[swap_idx] = siblings[swap_idx], siblings[idx]
+                for pos, d in enumerate(siblings, start=1):
+                    d.urutan = pos
+                db.session.commit()
+
+    summary = revalidate_job_drafts(
+        job, reassign_difficulty=False, renumber_by_level=False
+    )
+    db.session.refresh(draft)
+    return draft, summary
+
+
+def rerender_job_images(
+    job: GenerationJob, *, icon_color_mode: str | None = None
+) -> int:
+    """Render ulang seluruh PNG kartu soal dalam satu job (mis. saat mengganti gaya warna ikon)."""
+    _, icons_by_id = load_icon_catalog()
+    runtime = get_runtime_settings()
+    chosen_mode = icon_color_mode or runtime.get("gaya_warna_ikon") or DEFAULT_ICON_COLOR_MODE
+    rendered_count = 0
+    for draft in job.drafts:
+        out = render_draft_image_if_eligible(
+            draft,
+            icons_by_id=icons_by_id,
+            pastel_colors=runtime["warna_pastel"],
+            icon_color_mode=chosen_mode,
+        )
+        if out is not None:
+            rendered_count += 1
+    db.session.commit()
+    return rendered_count
 
 
 def _sorted_approved_drafts(job: GenerationJob) -> list[Draft]:

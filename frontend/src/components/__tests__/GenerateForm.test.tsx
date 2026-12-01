@@ -15,6 +15,8 @@ const SAMPLE_PACKAGES: PackageItem[] = [
     kata_maks: 4,
     bahasa_konten: "id",
     kesulitan_diizinkan: ["Mudah", "Sedang", "Sulit"],
+    latest_volume: 4,
+    next_volume: "Vol. 5",
   },
   {
     id: 2,
@@ -26,6 +28,8 @@ const SAMPLE_PACKAGES: PackageItem[] = [
     kata_maks: 5,
     bahasa_konten: "en",
     kesulitan_diizinkan: ["Mudah", "Sedang", "Sulit"],
+    latest_volume: 37,
+    next_volume: "Vol. 38",
   },
   {
     id: 3,
@@ -37,6 +41,8 @@ const SAMPLE_PACKAGES: PackageItem[] = [
     kata_maks: 3,
     bahasa_konten: "min",
     kesulitan_diizinkan: ["Mudah", "Sedang", "Sulit"],
+    latest_volume: 0,
+    next_volume: "Vol. 1",
   },
 ];
 
@@ -125,6 +131,7 @@ describe("GenerateForm (Layar 1 Atur Ketentuan)", () => {
     fireEvent.change(screen.getByLabelText("Nama / Nomor Volume"), {
       target: { value: "Vol. 5" },
     });
+    fireEvent.click(screen.getByRole("button", { name: /\+ Ramah semua umur/i }));
     fireEvent.click(screen.getByRole("button", { name: /Generate Soal/i }));
 
     expect(onSubmit).toHaveBeenCalledWith({
@@ -133,9 +140,39 @@ describe("GenerateForm (Layar 1 Atur Ketentuan)", () => {
       nama_volume: "Vol. 5",
       jumlah: 20,
       jumlah_bab: 2,
-      catatan: "",
+      catatan: "Gunakan kosakata akrab yang mudah dikenali semua umur.",
       bahasa: "id",
       komposisi: { Mudah: 8, Sedang: 8, Sulit: 4 },
+      gaya_warna_ikon: "natural",
     });
+  });
+
+  it("otomatis lanjut nomor volume sesuai paket terpilih & menampilkan timer saat submitting", () => {
+    const { rerender } = render(
+      <GenerateForm
+        packages={SAMPLE_PACKAGES}
+        submitting={false}
+        error={null}
+        onSubmit={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+
+    const volInput = screen.getByLabelText("Nama / Nomor Volume") as HTMLInputElement;
+    expect(volInput.value).toBe("Vol. 5");
+
+    fireEvent.change(screen.getByLabelText("Pilih Seri Paket"), {
+      target: { value: "2" },
+    });
+    expect(volInput.value).toBe("Vol. 38");
+
+    rerender(
+      <GenerateForm
+        packages={SAMPLE_PACKAGES}
+        submitting={true}
+        error={null}
+        onSubmit={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+    expect(screen.getByText(/Waktu berjalan:/i)).toBeInTheDocument();
   });
 });

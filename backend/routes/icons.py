@@ -1,14 +1,85 @@
-"""Endpoint pengelolaan katalog ikon (/api/icons)."""
+"""Endpoint pengelolaan katalog ikon (/api/icons), generate ikon AI/Twemoji, dan unggah SVG custom."""
 
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, request
+import re
+from pathlib import Path
+
+from flask import Blueprint, Response, current_app, jsonify, request
 from flask_jwt_extended import jwt_required
 
+from backend.core.image_renderer import (
+    DEFAULT_CACHE_DIR,
+    ImageRenderError,
+    get_twemoji_svg,
+)
 from backend.extensions import db
 from backend.models import Icon
+from backend.services.llm import LLMError, get_llm_provider
 
 icons_bp = Blueprint("icons", __name__, url_prefix="/api/icons")
+
+_SAFE_HEX_RE = re.compile(r"^[a-z0-9_-]{2,64}$")
+
+
+def _cache_dir() -> Path:
+    return Path(current_app.config.get("TWEMOJI_CACHE_DIR", str(DEFAULT_CACHE_DIR)))
+
+
+@icons_bp.get("/<string:kode_hex>/svg")
+@jwt_required()
+def get_icon_svg_file(kode_hex: str):
+    """Sajikan berkas SVG lokal (cache Twemoji atau ikon custom yang diunggah)."""
+    code = (kode_hex or "").strip().lower()
+    if not _SAFE_HEX_RE.match(code):
+        return jsonify({"error": "kode_hex tidak valid."}), 400
+    svg_file = _cache_dir() / f"{code}.svg"
+    if not svg_file.exists():
+        try:
+            data = get_twemoji_svg(code, cache_dir=_cache_dir(), timeout=10)
+            return Response(data, status=200, mimetype="image/svg+xml")
+        except ImageRenderError:
+            return jsonify({"error": "SVG ikon belum tersedia."}), 404
+    return Response(svg_file.read_bytes(), status=200, mimetype="image/svg+xml")
+
+
+@icons_bp.post("/generate")
+@jwt_required()
+def generate_icon_suggestion():
+    """Generate otomatis metadata ikon (kode_hex Twemoji, nama ID/EN, deskripsi netral) dari nama benda."""
+    data = request.get_json(silent=True) or {}
+    query = str(data.get("query", "") or "").strip()
+    if not query:
+        return jsonify({"error": "Nama benda/ikon wajib diisi."}), 400
+
+    try:
+        llm = get_llm_provider(current_app.config)
+        suggestion = llm.suggest_icon_metadata(query)
+    except LLMError as exc:
+        return jsonify({"error": f"Gagal generate metadata ikon: {exc}"}), 502
+
+    kode_hex = suggestion.get("kode_hex", "").strip().lower()
+    svg_cached = False
+    if kode_hex and _SAFE_HEX_RE.match(kode_hex):
+        try:
+            get_twemoji_svg(kode_hex, cache_dir=_cache_dir(), timeout=10)
+            svg_cached = True
+        except ImageRenderError:
+            svg_cached = False
+
+    already_exists = bool(
+        kode_hex and Icon.query.filter_by(kode_hex=kode_hex).first()
+    )
+    return (
+        jsonify(
+            {
+                "suggestion": suggestion,
+                "svg_cached": svg_cached,
+                "already_exists": already_exists,
+            }
+        ),
+        200,
+    )
 
 
 @icons_bp.get("")
@@ -53,6 +124,21 @@ def create_icon():
 
     if Icon.query.filter_by(kode_hex=kode_hex).first():
         return jsonify({"error": f"Ikon dengan kode_hex '{kode_hex}' sudah ada."}), 409
+
+    svg_content = str(data.get("svg_content", "") or "").strip()
+    if svg_content:
+        if "<svg" not in svg_content.lower():
+            return jsonify({"error": "Berkas SVG custom harus berisi elemen <svg> valid."}), 400
+        if not _SAFE_HEX_RE.match(kode_hex):
+            return jsonify({"error": "kode_hex hanya boleh berisi huruf kecil, angka, '-', atau '_'."}), 400
+        target_dir = _cache_dir()
+        target_dir.mkdir(parents=True, exist_ok=True)
+        (target_dir / f"{kode_hex}.svg").write_text(svg_content, encoding="utf-8")
+    else:
+        try:
+            get_twemoji_svg(kode_hex, cache_dir=_cache_dir(), timeout=10)
+        except ImageRenderError:
+            pass
 
     icon = Icon(
         kode_hex=kode_hex,

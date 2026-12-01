@@ -2,8 +2,12 @@
 
 import React, { useState } from "react";
 import {
+  ArrowDown,
+  ArrowRightLeft,
+  ArrowUp,
   Check,
   Edit3,
+  Info,
   RefreshCw,
   Save,
   Wrench,
@@ -23,6 +27,13 @@ interface DraftCardProps {
   pastelColors?: string[];
   imageVersion?: number;
   busy?: boolean;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
+  availableBabs?: number[];
+  onMove?: (
+    draftId: number,
+    payload: { direction?: "up" | "down"; target_bab?: number }
+  ) => Promise<void>;
   onSaveEdit: (
     draftId: number,
     payload: Partial<{
@@ -66,6 +77,10 @@ export function DraftCard({
   pastelColors,
   imageVersion = 0,
   busy = false,
+  canMoveUp = false,
+  canMoveDown = false,
+  availableBabs = [],
+  onMove,
   onSaveEdit,
   onApprove,
   onReject,
@@ -75,6 +90,7 @@ export function DraftCard({
 }: DraftCardProps) {
   const [editing, setEditing] = useState(false);
   const [editingRebus, setEditingRebus] = useState(false);
+  const [showScoreInfo, setShowScoreInfo] = useState(false);
 
   const [jawaban, setJawaban] = useState(draft.jawaban_utama);
   const [deskripsi, setDeskripsi] = useState(draft.deskripsi_visual);
@@ -173,7 +189,53 @@ export function DraftCard({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Tombol pindah posisi & pindah bab */}
+          {onMove && (
+            <div className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-white px-1.5 py-0.5">
+              <button
+                type="button"
+                disabled={isWorking || !canMoveUp}
+                onClick={() => onMove(draft.id, { direction: "up" })}
+                title="Pindah ke atas"
+                aria-label={`Pindah soal nomor ${draft.urutan} ke atas`}
+                className="p-1 rounded text-brand-ink hover:bg-studio-bg disabled:opacity-35"
+              >
+                <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={isWorking || !canMoveDown}
+                onClick={() => onMove(draft.id, { direction: "down" })}
+                title="Pindah ke bawah"
+                aria-label={`Pindah soal nomor ${draft.urutan} ke bawah`}
+                className="p-1 rounded text-brand-ink hover:bg-studio-bg disabled:opacity-35"
+              >
+                <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              {availableBabs.length > 1 && (
+                <label className="inline-flex items-center gap-1 pl-1 border-l border-studio-border text-[11px] font-semibold text-studio-muted">
+                  <ArrowRightLeft className="h-3 w-3" aria-hidden="true" />
+                  <select
+                    aria-label={`Pindah bab soal nomor ${draft.urutan}`}
+                    value={draft.bab || 1}
+                    disabled={isWorking}
+                    onChange={(e) =>
+                      onMove(draft.id, { target_bab: Number(e.target.value) })
+                    }
+                    className="bg-transparent text-xs font-semibold text-brand-ink py-0.5 pr-1 focus:outline-none"
+                  >
+                    {availableBabs.map((b) => (
+                      <option key={b} value={b}>
+                        Bab {b}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+          )}
+
           <label
             htmlFor={`kesulitan-${draft.id}`}
             className="text-xs font-medium text-slate-600"
@@ -193,14 +255,41 @@ export function DraftCard({
               </option>
             ))}
           </select>
-          <span
-            className="text-xs text-slate-500"
-            title="Skor kesulitan yang dihitung kode"
+          <button
+            type="button"
+            onClick={() => setShowScoreInfo((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-studio-muted hover:bg-studio-banner hover:text-brand-ink transition-colors"
+            title="Klik untuk melihat ketentuan perhitungan skor kesulitan"
           >
-            (skor {draft.kesulitan_skor})
-          </span>
+            <span>(skor {draft.kesulitan_skor})</span>
+            <Info className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </div>
       </div>
+
+      {/* Penjelasan ketentuan skor kesulitan (toggle) */}
+      {showScoreInfo && (
+        <div className="px-5 py-2.5 bg-studio-banner/80 border-b border-[#DCE6CF] text-xs text-[#345541] flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <strong>Rumus Skor Kesulitan:</strong>{" "}
+            <code>
+              (jumlah sel − 2) × 3 + huruf dicoret + huruf ditambah + (ikon
+              ambigu × 2) + (jika &gt;3 kata: +2)
+            </code>
+            . Di setiap bab, 4 skor terendah = <strong>Mudah</strong>, 4 skor
+            tengah = <strong>Sedang</strong>, 2 skor tertinggi ={" "}
+            <strong>Sulit</strong>. Bobot bisa diubah di menu{" "}
+            <em>3. Pengaturan &amp; Ikon</em>.
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowScoreInfo(false)}
+            className="text-xs font-semibold underline shrink-0"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
 
       {/* Isi kartu */}
       <div className="p-5 space-y-4">

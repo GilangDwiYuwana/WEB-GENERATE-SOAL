@@ -8,7 +8,6 @@ import {
   LogOut,
   Settings,
   SlidersHorizontal,
-  Sparkles,
 } from "lucide-react";
 import { fetchCurrentUser, logoutSession } from "@/lib/api";
 import type { User } from "@/lib/types";
@@ -76,13 +75,13 @@ export function AppShell({ children, activeJobId }: AppShellProps) {
   if (checking) {
     return (
       <div
-        className="min-h-screen flex items-center justify-center bg-[#F4F7FB]"
+        className="min-h-screen flex items-center justify-center bg-studio-bg"
         role="status"
         aria-live="polite"
       >
         <div className="flex flex-col items-center gap-3 text-brand-navy">
-          <div className="h-9 w-9 rounded-full border-4 border-brand-navy/20 border-t-brand-navy animate-spin" />
-          <p className="text-sm font-medium">Memeriksa sesi editor...</p>
+          <div className="h-9 w-9 rounded-full border-4 border-brand-navy/20 border-t-studio-terracotta animate-spin" />
+          <p className="text-sm font-medium">Memeriksa sesi studio...</p>
         </div>
       </div>
     );
@@ -93,83 +92,124 @@ export function AppShell({ children, activeJobId }: AppShellProps) {
   }
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="bg-brand-navy text-white shadow-sm sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-wrap items-center justify-between gap-4 py-3">
-            <div className="flex items-center gap-3">
-              <Link
-                href="/"
-                className="flex items-center gap-2.5 rounded-lg px-1 py-0.5 hover:opacity-95"
-              >
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-brand-green text-brand-ink font-bold shadow-sm">
-                  <Sparkles className="h-5 w-5" aria-hidden="true" />
-                </span>
-                <div>
-                  <span className="block text-base font-bold leading-tight tracking-tight">
-                    Generator Soal Main Yuk!
-                  </span>
-                  <span className="block text-xs text-blue-100">
-                    Alat bantu editor internal
-                  </span>
-                </div>
-              </Link>
-            </div>
-
-            <nav aria-label="Navigasi utama" className="flex items-center gap-1.5">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    aria-current={item.active ? "page" : undefined}
-                    className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
-                      item.active
-                        ? "bg-white text-brand-navy shadow-sm font-semibold"
-                        : "text-blue-50 hover:bg-white/15"
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" aria-hidden="true" />
-                    <span>{item.label}</span>
-                  </Link>
-                );
-              })}
-            </nav>
-
-            <div className="flex items-center gap-3">
-              <span className="text-xs sm:text-sm text-blue-100">
-                Editor: <strong className="text-white">{user.username}</strong>
-              </span>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-3 py-1.5 text-xs sm:text-sm font-medium text-white hover:bg-white/20 transition-colors"
-              >
-                <LogOut className="h-4 w-4" aria-hidden="true" />
-                <span>Keluar</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <main
-        id="konten-utama"
-        tabIndex={-1}
-        className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6"
-      >
-        {children}
-      </main>
-
-      <div className="border-t border-slate-200 bg-white/80 py-3 text-center text-xs text-slate-500">
-        Generator Soal Main Yuk! · Ikon memakai{" "}
+    <div className="min-h-screen bg-studio-bg text-brand-ink">
+      {/* Sidebar kiri tetap (seragam dengan Studio Konten Main Yuk / mainyuk_dev) */}
+      <aside className="bg-studio-sidebar text-[#E9F1E9] px-5 py-5 lg:fixed lg:inset-y-0 lg:left-0 lg:w-[246px] lg:px-[22px] lg:py-[30px] flex flex-wrap lg:flex-col items-center lg:items-stretch gap-4 lg:gap-0 z-30">
         <Link
-          href="/attribution"
-          className="font-semibold text-brand-navy underline hover:text-brand-navy-dark"
+          href="/"
+          className="flex items-center gap-[11px] font-extrabold tracking-tight hover:opacity-95"
         >
-          Atribusi Twemoji (CC-BY 4.0) &amp; Poppins
+          <span className="grid place-items-center shrink-0 w-[43px] h-[43px] rounded-[14px] bg-studio-lime text-[#123F34] font-black text-[1.35rem] tracking-[-0.1em] pr-0.5">
+            MY
+          </span>
+          <span className="leading-tight">
+            <span className="block text-[1.15rem] tracking-[-0.035em] text-white">
+              Main Yuk · Soal
+            </span>
+            <small className="block text-[0.55rem] font-bold tracking-[0.14em] text-[#ABC9B7] mt-0.5 uppercase">
+              STUDIO GENERATOR
+            </small>
+          </span>
         </Link>
+
+        <div className="hidden lg:block text-[0.6rem] font-bold tracking-[0.15em] text-[#82A69A] uppercase mt-10 mb-3 px-3">
+          RUANG KERJA
+        </div>
+
+        <nav
+          aria-label="Navigasi utama"
+          className="flex lg:grid gap-1.5 ml-auto lg:ml-0 w-full sm:w-auto lg:w-full"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={item.active ? "page" : undefined}
+                className={`flex items-center justify-center lg:justify-start gap-3 rounded-[11px] px-3.5 py-2.5 lg:py-3 text-[0.84rem] font-medium transition-colors flex-1 lg:flex-initial ${
+                  item.active
+                    ? "bg-studio-sidebar-active text-white font-semibold shadow-[inset_3px_0_0_#D5EE9B]"
+                    : "text-[#C5D9CF] hover:bg-studio-sidebar-active hover:text-white"
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="hidden lg:block mt-9 p-4 border border-[#346052] rounded-[13px] text-[0.77rem] leading-relaxed">
+          <strong className="block text-white font-bold">
+            Ide → validasi → ekspor
+          </strong>
+          <p className="text-[#A4C4B5] mt-2">
+            Setiap jawaban, sel rebus 2×2, dan gambar 980×780 diperiksa sebelum
+            disetujui.
+          </p>
+        </div>
+
+        <div className="hidden lg:flex mt-auto pt-7 px-2.5 flex-col gap-1 text-[0.8rem]">
+          <strong className="text-white">{user.username}</strong>
+          <span className="text-[0.68rem] text-[#A1BFAE]">
+            Editor Konten Internal
+          </span>
+          <span className="self-start text-[0.62rem] uppercase tracking-[0.08em] bg-[#2B594A] text-[#E9F1E9] rounded-[5px] px-2 py-0.5 my-2 font-semibold">
+            EDITOR
+          </span>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="inline-flex items-center gap-1.5 text-left text-[#C4D8CB] hover:text-white text-[0.74rem] font-semibold py-2 transition-colors"
+          >
+            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Keluar dari studio ↗</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Area kerja kanan */}
+      <div className="lg:pl-[246px] min-h-screen flex flex-col">
+        <header className="h-[64px] lg:h-[76px] border-b border-[#E2E7DD] bg-studio-bg/95 backdrop-blur flex items-center justify-between px-5 lg:px-11 text-xs font-semibold gap-3 sticky top-0 z-20">
+          <span className="tracking-tight text-brand-ink">
+            INATECHNO <span className="text-studio-muted font-normal">/</span>{" "}
+            Studio Konten · Generator Soal
+          </span>
+          <div className="flex items-center gap-3">
+            <span className="hidden sm:inline text-[0.72rem] text-studio-muted font-normal">
+              Indonesia, English &amp; Minangkabau · paket terpisah
+            </span>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="lg:hidden inline-flex items-center gap-1 text-xs font-semibold text-brand-navy hover:text-studio-terracotta"
+            >
+              <span>Keluar ↗</span>
+            </button>
+          </div>
+        </header>
+
+        <main
+          id="konten-utama"
+          tabIndex={-1}
+          className="flex-1 max-w-[1500px] w-full mx-auto px-5 lg:px-11 py-7 lg:py-10"
+        >
+          {children}
+        </main>
+
+        <footer className="border-t border-[#E2E7DD] px-5 lg:px-11 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-[0.72rem] text-studio-muted">
+          <span>
+            Main Yuk · Generator Soal by INATECHNO ·{" "}
+            <Link
+              href="/attribution"
+              className="font-semibold text-[#386A56] underline hover:text-studio-terracotta"
+            >
+              Atribusi Twemoji (CC-BY 4.0) &amp; Poppins
+            </Link>
+          </span>
+          <span>Konten yang jelas. Proses yang tercatat.</span>
+        </footer>
       </div>
     </div>
   );

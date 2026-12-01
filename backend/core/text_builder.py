@@ -148,6 +148,8 @@ def build_explanation(
         kata = str(cell.get("kata", "")).strip().upper()
         coret_raw = cell.get("coret")
         coret = str(coret_raw).strip().upper() if coret_raw is not None else ""
+        icon_lang = str(cell.get("bahasa_ikon") or "").strip().lower()
+        icon_meta = _lookup_icon(cell, icons_by_id=icons_by_id, icons_by_hex=icons_by_hex)
 
         if is_en:
             if coret:
@@ -156,6 +158,14 @@ def build_explanation(
                 )
             else:
                 parts.append(f"The icon represents {kata}.")
+        elif icon_lang == "en":
+            nama_id = str(icon_meta.get("kata_utama") or icon_meta.get("nama_id") or kata).lower()
+            if coret:
+                parts.append(
+                    f"Gambar {nama_id} (bahasa Inggris) adalah {kata}; huruf {coret} dicoret menjadi {hasil}."
+                )
+            else:
+                parts.append(f"Gambar {nama_id} (bahasa Inggris) adalah {kata}.")
         else:
             if coret:
                 parts.append(

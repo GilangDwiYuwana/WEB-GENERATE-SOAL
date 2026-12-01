@@ -1,7 +1,16 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertCircle, BookOpen, Loader2, RotateCcw, Sparkles } from "lucide-react";
+import {
+  AlertCircle,
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  Palette,
+  RotateCcw,
+  Sparkles,
+} from "lucide-react";
 import { computeClientComposition } from "@/lib/composition";
 import type { PackageItem } from "@/lib/types";
 
@@ -14,6 +23,7 @@ export interface GenerateFormValues {
   catatan: string;
   bahasa: string;
   komposisi: Record<string, number>;
+  gaya_warna_ikon: "natural" | "red_monochrome";
 }
 
 interface GenerateFormProps {
@@ -27,7 +37,48 @@ const LANGUAGE_LABELS: Record<string, string> = {
   id: "Indonesia",
   en: "English",
   min: "Minangkabau",
+  mix: "Campuran (EN+ID)",
 };
+
+const AI_PROMPT_PRESETS: Array<{ label: string; text: string }> = [
+  {
+    label: "Ramah semua umur",
+    text: "Gunakan kosakata akrab yang mudah dikenali semua umur.",
+  },
+  {
+    label: "Peribahasa & kiasan",
+    text: "Fokus pada peribahasa, idiom, dan ungkapan kiasan populer.",
+  },
+  {
+    label: "Pemula (kata pendek)",
+    text: "Utamakan kata-kata pendek dan populer tingkat pemula (A1-A2).",
+  },
+  {
+    label: "Hindari istilah langka",
+    text: "Hindari istilah teknis, singkatan, atau kata yang jarang dipakai.",
+  },
+  {
+    label: "Level Sulit lebih menantang",
+    text: "Buat frasa level Sulit lebih mengecoh namun tetap masuk akal.",
+  },
+  {
+    label: "Nuansa lucu & ringan",
+    text: "Gunakan frasa sehari-hari yang ringan, ceria, dan menghibur.",
+  },
+];
+
+const GENERATE_STAGES = [
+  "Meminta & menyaring kandidat jawaban AI",
+  "Menyusun sel rebus 3–4 kotak & cek batas huruf",
+  "Menulis petunjuk, deskripsi netral & validasi 7 aturan",
+  "Merender gambar kartu PNG 980×780",
+];
+
+function formatElapsed(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
 
 export function GenerateForm({
   packages,
@@ -39,8 +90,10 @@ export function GenerateForm({
   const [selectedPkgId, setSelectedPkgId] = useState<number>(
     packages[0]?.id ?? 0
   );
-  const [namaVolume, setNamaVolume] = useState("Vol. 1");
-  const [tema, setTema] = useState(packages[0]?.nama || "Peribahasa Nusantara");
+  const [namaVolume, setNamaVolume] = useState(
+    packages[0]?.next_volume || "Vol. 1"
+  );
+  const [tema, setTema] = useState("");
   const [jumlahBab, setJumlahBab] = useState<number>(2);
   const [jumlah, setJumlah] = useState<number>(
     (packages[0]?.jumlah_soal ?? 10) * 2
@@ -49,6 +102,10 @@ export function GenerateForm({
   const [bahasa, setBahasa] = useState<string>(
     packages[0]?.bahasa_konten ?? "id"
   );
+  const [gayaWarnaIkon, setGayaWarnaIkon] = useState<
+    "natural" | "red_monochrome"
+  >("natural");
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [komposisi, setKomposisi] = useState<Record<string, number>>(() =>
     packages[0]
       ? computeClientComposition(
@@ -59,6 +116,19 @@ export function GenerateForm({
       : { Mudah: 8, Sedang: 8, Sulit: 4 }
   );
   const [validationError, setValidationError] = useState<string | null>(null);
+
+  // Timer real-time saat proses generate berjalan
+  useEffect(() => {
+    if (!submitting) {
+      setElapsedSec(0);
+      return;
+    }
+    setElapsedSec(0);
+    const timer = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [submitting]);
 
   const filteredPackages = useMemo(() => {
     if (filterBahasa === "semua") return packages;
@@ -83,7 +153,7 @@ export function GenerateForm({
       const nextTotal = (first.jumlah_soal || 10) * jumlahBab;
       setSelectedPkgId(first.id);
       setBahasa(first.bahasa_konten);
-      setTema(first.nama);
+      setNamaVolume(first.next_volume || "Vol. 1");
       setJumlah(nextTotal);
       setKomposisi(
         computeClientComposition(
@@ -102,7 +172,7 @@ export function GenerateForm({
       const nextTotal = (pkg.jumlah_soal || 10) * jumlahBab;
       setJumlah(nextTotal);
       setBahasa(pkg.bahasa_konten);
-      setTema(pkg.nama);
+      setNamaVolume(pkg.next_volume || "Vol. 1");
       setKomposisi(
         computeClientComposition(
           nextTotal,
@@ -111,6 +181,19 @@ export function GenerateForm({
         )
       );
     }
+  }
+
+  function handleTogglePresetPrompt(promptText: string) {
+    setCatatan((prev) => {
+      const trimmed = prev.trim();
+      if (trimmed.includes(promptText)) {
+        return trimmed
+          .replace(promptText, "")
+          .replace(/\s{2,}/g, " ")
+          .trim();
+      }
+      return trimmed ? `${trimmed} ${promptText}` : promptText;
+    });
   }
 
   function handleBabChange(nextBab: number) {
@@ -171,10 +254,6 @@ export function GenerateForm({
       setValidationError("Silakan pilih paket terlebih dahulu.");
       return;
     }
-    if (!tema.trim()) {
-      setValidationError("Tema soal wajib diisi.");
-      return;
-    }
     if (compositionMismatch) {
       setValidationError(
         `Total komposisi kesulitan (${totalKomposisi}) harus sama dengan jumlah soal (${jumlah}).`
@@ -184,17 +263,25 @@ export function GenerateForm({
 
     await onSubmit({
       paket_id: selectedPkg.id,
-      tema: tema.trim(),
-      nama_volume: namaVolume.trim(),
+      tema: tema.trim() || selectedPkg.nama,
+      nama_volume: namaVolume.trim() || selectedPkg.next_volume || "Vol. 1",
       jumlah,
       jumlah_bab: jumlahBab,
       catatan: catatan.trim(),
       bahasa,
       komposisi,
+      gaya_warna_ikon: gayaWarnaIkon,
     });
   }
 
   const combinedError = validationError || error;
+  const estMinSec = Math.max(8, Math.round(jumlah * 0.8));
+  const estMaxSec = Math.max(18, Math.round(jumlah * 1.8));
+  const activeStageIdx =
+    elapsedSec < 4 ? 0 : elapsedSec < 10 ? 1 : elapsedSec < 18 ? 2 : 3;
+  const progressPct = submitting
+    ? Math.min(94, Math.max(8, Math.round((elapsedSec / Math.max(estMaxSec, 15)) * 100)))
+    : 0;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -262,9 +349,15 @@ export function GenerateForm({
               value={namaVolume}
               onChange={(e) => setNamaVolume(e.target.value)}
               disabled={submitting}
-              placeholder="Contoh: Vol. 5"
-              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+              placeholder={selectedPkg?.next_volume || "Vol. 1"}
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-semibold"
             />
+            {selectedPkg && (selectedPkg.latest_volume ?? 0) > 0 && (
+              <p className="mt-1 text-[11px] text-studio-muted">
+                Otomatis lanjut dari Vol. {selectedPkg.latest_volume} yang sudah
+                ada → <strong>{selectedPkg.next_volume}</strong>
+              </p>
+            )}
           </div>
 
           <div className="sm:col-span-2">
@@ -285,27 +378,36 @@ export function GenerateForm({
                 <option key={pkg.id} value={pkg.id}>
                   {pkg.nama} (
                   {LANGUAGE_LABELS[pkg.bahasa_konten] || pkg.bahasa_konten})
+                  {pkg.next_volume ? ` · lanjut ${pkg.next_volume}` : ""}
                 </option>
               ))}
             </select>
           </div>
 
           <div className="sm:col-span-2">
-            <label
-              htmlFor="input-tema"
-              className="block text-sm font-semibold text-brand-ink mb-1.5"
-            >
-              Tema Soal
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label
+                htmlFor="input-tema"
+                className="block text-sm font-semibold text-brand-ink"
+              >
+                Tema Soal
+              </label>
+              <span className="text-xs text-studio-muted">
+                Opsional · kosong = pakai nama paket
+              </span>
+            </div>
             <input
               id="input-tema"
               type="text"
               value={tema}
               onChange={(e) => setTema(e.target.value)}
               disabled={submitting}
-              placeholder="Contoh: Peribahasa Populer, Makanan Nusantara, Kata Sehari-hari"
+              placeholder={
+                selectedPkg
+                  ? `Opsional (bawaan: ${selectedPkg.nama})`
+                  : "Contoh: Hewan Laut, Jajanan Pasar, Peribahasa Populer"
+              }
               className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
-              required
             />
           </div>
 
@@ -349,12 +451,12 @@ export function GenerateForm({
             />
           </div>
 
-          <div className="sm:col-span-2">
+          <div>
             <label
               htmlFor="select-bahasa"
               className="block text-sm font-semibold text-brand-ink mb-1.5"
             >
-              Bahasa Konten
+              Bahasa &amp; Mode Gambar Soal
             </label>
             <select
               id="select-bahasa"
@@ -363,9 +465,44 @@ export function GenerateForm({
               disabled={submitting}
               className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
             >
-              <option value="id">Indonesia (Rebus Ikon Otomatis)</option>
-              <option value="en">English (English Rebus — Gambar Manual)</option>
-              <option value="min">Minangkabau (Kata &amp; Ungkapan Sehari-hari)</option>
+              <option value="id">Indonesia (Rebus Ikon Indonesia)</option>
+              <option value="mix">
+                Campuran (Ikon EN + ID → Jawaban Indonesia)
+              </option>
+              <option value="en">English (Rebus Ikon English Otomatis)</option>
+              <option value="min">
+                Minangkabau (Kata &amp; Ungkapan Sehari-hari)
+              </option>
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="select-warna-ikon"
+              className="flex items-center gap-1.5 text-sm font-semibold text-brand-ink mb-1.5"
+            >
+              <Palette className="h-3.5 w-3.5 text-studio-muted" aria-hidden="true" />
+              <span>Pewarnaan Ikon</span>
+            </label>
+            <select
+              id="select-warna-ikon"
+              value={gayaWarnaIkon}
+              onChange={(e) =>
+                setGayaWarnaIkon(
+                  e.target.value === "red_monochrome"
+                    ? "red_monochrome"
+                    : "natural"
+                )
+              }
+              disabled={submitting}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
+            >
+              <option value="natural">
+                Warna Asli Objek (Twemoji + garis tepi)
+              </option>
+              <option value="red_monochrome">
+                Gaya Merah 4 Warna (monokrom klasik)
+              </option>
             </select>
           </div>
         </div>
@@ -431,38 +568,125 @@ export function GenerateForm({
           </p>
         </fieldset>
 
-        <div>
+        <div className="space-y-2">
           <label
             htmlFor="input-catatan"
-            className="block text-sm font-semibold text-brand-ink mb-1.5"
+            className="block text-sm font-semibold text-brand-ink"
           >
             Catatan untuk AI (opsional)
           </label>
+          <div
+            className="flex flex-wrap gap-1.5"
+            aria-label="Pilihan cepat prompt AI"
+          >
+            {AI_PROMPT_PRESETS.map((preset) => {
+              const active = catatan.includes(preset.text);
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => handleTogglePresetPrompt(preset.text)}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold border transition-colors ${
+                    active
+                      ? "bg-brand-navy text-white border-brand-navy"
+                      : "bg-studio-bg text-brand-ink border-[#D8E1D2] hover:bg-studio-banner"
+                  }`}
+                >
+                  {active ? "✓ " : "+ "}
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
           <textarea
             id="input-catatan"
             rows={3}
             value={catatan}
             onChange={(e) => setCatatan(e.target.value)}
             disabled={submitting}
-            placeholder="Contoh: Fokus pada ungkapan akrab untuk semua umur, hindari istilah yang terlalu jarang dipakai."
+            placeholder="Klik opsi prompt di atas atau tulis arahan khusus Anda untuk AI..."
             className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
           />
         </div>
+
+        {/* Panel loading dengan penghitung waktu & tahapan progres */}
+        {submitting && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-2xl border border-[#DCE6CF] bg-studio-banner p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-brand-ink">
+                <Loader2
+                  className="h-4 w-4 animate-spin text-studio-terracotta"
+                  aria-hidden="true"
+                />
+                <span>Sedang membuat {jumlah} draf soal...</span>
+              </div>
+              <div className="inline-flex items-center gap-2 rounded-lg bg-white border border-[#DCE6CF] px-2.5 py-1 text-xs font-semibold text-brand-ink">
+                <Clock className="h-3.5 w-3.5 text-studio-terracotta" aria-hidden="true" />
+                <span>Waktu berjalan: {formatElapsed(elapsedSec)}</span>
+                <span className="text-studio-muted font-normal">
+                  · Est. ±{estMinSec}–{estMaxSec} dtk
+                </span>
+              </div>
+            </div>
+
+            <div className="h-2 w-full rounded-full bg-white overflow-hidden border border-[#DCE6CF]">
+              <div
+                className="h-full bg-studio-terracotta transition-all duration-500 rounded-full"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+
+            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+              {GENERATE_STAGES.map((stage, idx) => {
+                const done = idx < activeStageIdx;
+                const current = idx === activeStageIdx;
+                return (
+                  <li
+                    key={stage}
+                    className={`flex items-center gap-1.5 ${
+                      done
+                        ? "text-[#24694F] font-semibold"
+                        : current
+                          ? "text-brand-ink font-bold"
+                          : "text-studio-muted"
+                    }`}
+                  >
+                    {done ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    ) : current ? (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-studio-terracotta" aria-hidden="true" />
+                    ) : (
+                      <span className="inline-block h-3.5 w-3.5 text-center">○</span>
+                    )}
+                    <span>{stage}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
 
         <div className="pt-1 flex items-center justify-end">
           <button
             type="submit"
             disabled={submitting || !selectedPkg}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-navy px-6 py-3 text-sm font-bold text-white shadow-sm hover:bg-brand-navy-dark disabled:opacity-60 transition-colors"
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-[10px] bg-studio-terracotta px-6 py-3 text-sm font-bold text-white shadow-sm hover:bg-studio-terracotta-dark disabled:opacity-60 transition-colors"
           >
             {submitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                <span>Sedang membuat {jumlah} draf soal...</span>
+                <span>
+                  Memproses ({formatElapsed(elapsedSec)})...
+                </span>
               </>
             ) : (
               <>
-                <Sparkles className="h-4 w-4 text-brand-green" aria-hidden="true" />
+                <Sparkles className="h-4 w-4 text-studio-lime" aria-hidden="true" />
                 <span>Generate Soal ({jumlah} Soal)</span>
               </>
             )}

@@ -1,21 +1,68 @@
-"""Endpoint paket soal (/api/packages)."""
+"""Endpoint paket soal (/api/packages) dengan deteksi otomatis lanjutan nomor Volume."""
 
 from __future__ import annotations
+
+import re
 
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required
 
 from backend.extensions import db
-from backend.models import Package
+from backend.models import GenerationJob, Package
 
 packages_bp = Blueprint("packages", __name__, url_prefix="/api/packages")
+
+# Volume terakhir yang sudah terbit per seri paket (agar otomatis melanjutkan ke Vol. berikutnya)
+BASELINE_PACKAGE_VOLUMES: dict[str, int] = {
+    "English - Beginner": 37,
+    "Tebak Kata dan Huruf": 4,
+    "Tebak Kata Gabungan": 3,
+    "Tebak Logika Visual": 7,
+    "Tebak Makanan dan Hewan": 5,
+    "Tebak Peribahasa Populer": 4,
+    "Tebak Sekolah dan Profesi": 3,
+    "Tebak Teknologi dan Internet": 5,
+    "Tebak Tempat dan Alam": 4,
+    "Tebak Ungkapan Sehari-hari": 18,
+    "Pilot ilustrasi objek · review privat": 0,
+    "Minangkabau — Kata Sehari-hari": 0,
+}
+
+_VOL_NUM_RE = re.compile(r"vol\.?\s*(\d+)", re.IGNORECASE)
+
+
+def _compute_next_volume_for_package(pkg: Package) -> tuple[int, str]:
+    baseline = BASELINE_PACKAGE_VOLUMES.get(pkg.nama, 0)
+    max_vol = baseline
+    rows = (
+        db.session.query(GenerationJob.nama_volume)
+        .filter(GenerationJob.paket_id == pkg.id)
+        .all()
+    )
+    for (vol_name,) in rows:
+        if not vol_name:
+            continue
+        m = _VOL_NUM_RE.search(str(vol_name))
+        if m:
+            num = int(m.group(1))
+            if num > max_vol:
+                max_vol = num
+    return max_vol, f"Vol. {max_vol + 1}"
+
+
+def _serialize_package(pkg: Package) -> dict:
+    data = pkg.to_dict()
+    latest_vol, next_vol = _compute_next_volume_for_package(pkg)
+    data["latest_volume"] = latest_vol
+    data["next_volume"] = next_vol
+    return data
 
 
 @packages_bp.get("")
 @jwt_required()
 def list_packages():
     packages = Package.query.order_by(Package.id).all()
-    return jsonify({"packages": [p.to_dict() for p in packages]}), 200
+    return jsonify({"packages": [_serialize_package(p) for p in packages]}), 200
 
 
 @packages_bp.get("/<int:package_id>")
@@ -24,7 +71,7 @@ def get_package(package_id: int):
     pkg = db.session.get(Package, package_id)
     if not pkg:
         return jsonify({"error": "Paket tidak ditemukan."}), 404
-    return jsonify(pkg.to_dict()), 200
+    return jsonify(_serialize_package(pkg)), 200
 
 
 @packages_bp.post("")

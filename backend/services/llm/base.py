@@ -85,6 +85,23 @@ REPAIR_HINTS_SCHEMA: dict[str, Any] = {
     },
 }
 
+ICON_SUGGESTION_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["kode_hex", "nama_id", "kata_utama", "nama_en", "deskripsi_netral"],
+    "properties": {
+        "kode_hex": {"type": "string", "minLength": 2},
+        "nama_id": {"type": "string", "minLength": 2},
+        "kata_utama": {"type": "string", "minLength": 2},
+        "nama_en": {"type": "string", "minLength": 2},
+        "ambigu": {"type": "boolean"},
+        "sinonim": {"type": "array", "items": {"type": "string"}},
+        "deskripsi_netral": {"type": "string", "minLength": 5},
+        "deskripsi_netral_en": {"type": "string"},
+        "tag": {"type": "array", "items": {"type": "string"}},
+    },
+    "additionalProperties": True,
+}
+
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 
 
@@ -246,13 +263,15 @@ class LLMProvider(ABC):
             lang_label = "Bahasa Inggris (English Rebus)"
         elif lang_code == "min":
             lang_label = "Bahasa Minangkabau (kosakata & ungkapan Minangkabau sehari-hari)"
+        elif lang_code == "mix":
+            lang_label = "Bahasa Indonesia (mode Rebus Campuran: ikon Bahasa Inggris + ikon Bahasa Indonesia -> jawaban akhir Bahasa Indonesia)"
         else:
             lang_label = "Bahasa Indonesia"
 
         ideal_max = max(8, min(batas_huruf - 2, 14))
         icon_hint = ""
         if icon_words:
-            sample_icons = ", ".join(icon_words[:120])
+            sample_icons = ", ".join(icon_words[:140])
             if lang_code == "en":
                 icon_hint = (
                     "\n- IMPORTANT FOR AUTOMATIC 2x2 REBUS IMAGE GENERATION (3-4 cells):\n"
@@ -261,6 +280,17 @@ class LLMProvider(ABC):
                     f"from our catalog: {sample_icons}.\n"
                     "  Good examples: 'APPLE PIE' (APPLE + PIG - G + E), 'STAR FISH', "
                     "'SUN FLOWER', 'CAT WALK' (CAT + WHALE - HALE + WALK), 'BOOK SHOP', 'MOON LIGHT', 'FISH BOWL'.\n"
+                )
+            elif lang_code == "mix":
+                icon_hint = (
+                    "\n- PENTING UNTUK MODE REBUS CAMPURAN (IKON INGGRIS + IKON INDONESIA -> JAWABAN BAHASA INDONESIA):\n"
+                    "  Jawaban akhir HARUS frasa/ungkapan Bahasa Indonesia alami (2-3 kata pendek), "
+                    "yang suku katanya bisa dirangkai dari gabungan minimal 1 kata ikon Bahasa Inggris "
+                    "(mis. CAP, CAT, CAR, HAND, BULB, RING, MOON, SUN, KEY, STAR, BOOK) DAN minimal 1 kata ikon Bahasa Indonesia "
+                    f"dari katalog gabungan berikut: {sample_icons}.\n"
+                    "  Contoh bagus: 'MATA HARI' (MATA [ID] + HAND-ND [EN] + RI), "
+                    "'CATAT BUKU' (CAP-P [EN] + TAT + BUKU [ID]), 'BUAH TANGAN' (BULB-LB [EN] + AH + TANGAN [ID]), "
+                    "'BULAN MADU' (BULB-LB [EN] + LAN + MADU [ID]).\n"
                 )
             else:
                 icon_hint = (
@@ -286,8 +316,10 @@ class LLMProvider(ABC):
             f"TOTAL HURUF (tanpa menghitung spasi) WAJIB <= {batas_huruf} huruf "
             f"(utamakan 7 sampai {ideal_max} huruf agar ringkas dan tidak pernah melebihi {batas_huruf} huruf).\n"
             f"- Gunakan HANYA HURUF BESAR A-Z dan spasi (tanpa angka/tanda baca).\n"
+            f"- VARIASI OBJEK WAJIB: setiap soal HARUS menggunakan kata benda/objek yang BERBEDA-BEDA "
+            f"(JANGAN mengulang benda/hewan/makanan yang sama di beberapa soal dalam satu volume).\n"
             f"{icon_hint}"
-            f"- Hindari semua jawaban berikut: {json.dumps(avoid_list[:80], ensure_ascii=False)}\n"
+            f"- Hindari semua jawaban berikut: {json.dumps(avoid_list[:120], ensure_ascii=False)}\n"
             f"- Catatan tambahan editor: {catatan or '-'}\n"
             "Kembalikan JSON valid sesuai skema."
         )
@@ -497,4 +529,61 @@ class LLMProvider(ABC):
         return {
             int(entry["urutan"]): strip_em_dash(str(entry["petunjuk"]).strip())
             for entry in (data.get("items") or [])
+        }
+
+    def suggest_icon_metadata(self, query: str) -> dict[str, Any]:
+        """Minta AI mengusulkan kode hex Twemoji dan metadata katalog ikon netral dari nama benda."""
+        clean_q = (query or "").strip()
+        system_prompt = (
+            "Kamu adalah kurator katalog ikon Twemoji untuk game tebak gambar 'Main Yuk!'. "
+            "Keluarkan HANYA JSON valid dengan format: "
+            '{"kode_hex": "1f355", "nama_id": "pizza", "kata_utama": "pizza", "nama_en": "pizza", '
+            '"ambigu": false, "sinonim": [], "deskripsi_netral": "...", "deskripsi_netral_en": "...", "tag": ["makanan"]}. '
+            "kode_hex HARUS kode hex Twemoji huruf kecil yang valid tanpa awalan U+ (contoh: 1f355, 1f427, 26bd). "
+            "deskripsi_netral dan deskripsi_netral_en WAJIB mendeskripsikan bentuk dan warna visual TANPA menyebut nama bendanya."
+        )
+        user_prompt = (
+            f"Buatkan metadata ikon Twemoji untuk benda/kata berikut: '{clean_q}'.\n"
+            "- kata_utama & nama_id: 1 kata benda Bahasa Indonesia huruf kecil (tanpa spasi).\n"
+            "- nama_en: 1 kata benda Bahasa Inggris huruf kecil (tanpa spasi).\n"
+            "- deskripsi_netral: kalimat netral bentuk & warna dalam Bahasa Indonesia tanpa menyebut kata_utama/nama_id/sinonim.\n"
+            "- deskripsi_netral_en: kalimat netral bentuk & warna dalam Bahasa Inggris tanpa menyebut nama_en.\n"
+            "- ambigu: true hanya bila ikon sangat mudah dibaca lebih dari 1 kata berbeda.\n"
+            "Kembalikan JSON valid sesuai skema."
+        )
+        ctx = {"task": "suggest_icon_metadata", "query": clean_q}
+        data = self._call_with_schema(
+            system_prompt, user_prompt, ICON_SUGGESTION_SCHEMA, ctx
+        )
+        raw_hex = (
+            str(data.get("kode_hex", ""))
+            .strip()
+            .lower()
+            .replace("u+", "")
+            .replace("0x", "")
+        )
+        nama_id = str(data.get("nama_id", clean_q)).strip().lower()
+        kata_utama = str(data.get("kata_utama") or nama_id).strip().lower()
+        return {
+            "kode_hex": raw_hex,
+            "nama_id": nama_id,
+            "kata_utama": kata_utama,
+            "nama_en": str(data.get("nama_en", nama_id)).strip().lower(),
+            "ambigu": bool(data.get("ambigu", False)),
+            "sinonim": [
+                str(s).strip().lower()
+                for s in (data.get("sinonim") or [])
+                if str(s).strip()
+            ],
+            "deskripsi_netral": strip_em_dash(
+                str(data.get("deskripsi_netral", "")).strip()
+            ),
+            "deskripsi_netral_en": strip_em_dash(
+                str(data.get("deskripsi_netral_en", "")).strip()
+            ),
+            "tag": [
+                str(t).strip().lower()
+                for t in (data.get("tag") or [])
+                if str(t).strip()
+            ],
         }

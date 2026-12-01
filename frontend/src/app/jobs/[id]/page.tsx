@@ -10,6 +10,7 @@ import {
   Coins,
   Download,
   FolderArchive,
+  Palette,
   Send,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -23,8 +24,10 @@ import {
   fetchIcons,
   fetchJobDetail,
   fetchSettings,
+  moveDraft,
   regenerateDraft,
   rejectDraft,
+  rerenderJobImages,
   sendJobToAdmin,
   updateDraft,
 } from "@/lib/api";
@@ -50,6 +53,7 @@ export default function JobReviewPage() {
   const [imageVersions, setImageVersions] = useState<Record<number, number>>({});
   const [exporting, setExporting] = useState(false);
   const [sendingAdmin, setSendingAdmin] = useState(false);
+  const [rerenderingColor, setRerenderingColor] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>("semua");
   const [diffFilter, setDiffFilter] = useState<string>("semua");
   const [babFilter, setBabFilter] = useState<string>("semua");
@@ -101,17 +105,14 @@ export default function JobReviewPage() {
 
   const drafts = useMemo(() => {
     const list = job?.drafts || [];
-    const rank = new Map(allowedDifficulties.map((lvl, idx) => [lvl, idx]));
     return [...list].sort((a, b) => {
       const babA = a.bab || 1;
       const babB = b.bab || 1;
       if (babA !== babB) return babA - babB;
-      const ra = rank.get(a.kesulitan) ?? 99;
-      const rb = rank.get(b.kesulitan) ?? 99;
-      if (ra !== rb) return ra - rb;
-      return a.urutan - b.urutan;
+      if (a.urutan !== b.urutan) return a.urutan - b.urutan;
+      return a.id - b.id;
     });
-  }, [job, allowedDifficulties]);
+  }, [job]);
 
   const babNumbers = useMemo(() => {
     const set = new Set<number>(drafts.map((d) => d.bab || 1));
@@ -215,7 +216,14 @@ export default function JobReviewPage() {
     setFeedback(null);
     try {
       const res = await updateDraft(draftId, payload);
-      applyDraftUpdate(res.draft, res.ringkasan);
+      if (payload.kesulitan && jobId) {
+        // Muat ulang job agar penomoran #1..#10 sesuai level terbaru tersinkron penuh
+        const refreshed = await fetchJobDetail(jobId);
+        setJob(refreshed.job);
+        setSummary(refreshed.ringkasan);
+      } else {
+        applyDraftUpdate(res.draft, res.ringkasan);
+      }
       setFeedback({
         type: "success",
         message: `Draf #${res.draft.urutan} disimpan dan divalidasi ulang (${res.draft.validasi.status}).`,
@@ -228,6 +236,67 @@ export default function JobReviewPage() {
       });
     } finally {
       setBusyDraftId(null);
+    }
+  }
+
+  async function handleMoveDraft(
+    draftId: number,
+    payload: { direction?: "up" | "down"; target_bab?: number }
+  ) {
+    setBusyDraftId(draftId);
+    setFeedback(null);
+    try {
+      const res = await moveDraft(draftId, payload);
+      setJob(res.job);
+      setSummary(res.ringkasan);
+      setFeedback({
+        type: "success",
+        message: payload.target_bab
+          ? `Soal '${res.draft.jawaban_utama}' dipindahkan ke Bab ${res.draft.bab} (#${res.draft.urutan}).`
+          : `Urutan soal '${res.draft.jawaban_utama}' dipindahkan ke #${res.draft.urutan}.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message:
+          err instanceof ApiError ? err.message : "Gagal memindahkan soal.",
+      });
+    } finally {
+      setBusyDraftId(null);
+    }
+  }
+
+  async function handleRerenderColorMode(mode: "natural" | "red_monochrome") {
+    if (!jobId) return;
+    setRerenderingColor(true);
+    setFeedback(null);
+    try {
+      const res = await rerenderJobImages(jobId, mode);
+      setJob(res.job);
+      setSummary(res.ringkasan);
+      setImageVersions((prev) => {
+        const next = { ...prev };
+        for (const d of res.job.drafts || []) {
+          next[d.id] = (next[d.id] || 0) + 1;
+        }
+        return next;
+      });
+      setFeedback({
+        type: "success",
+        message: `${res.rendered} gambar soal dirender ulang dengan mode ${
+          mode === "natural" ? "Warna Asli Objek (Twemoji)" : "Gaya Merah 4 Warna"
+        }.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message:
+          err instanceof ApiError
+            ? err.message
+            : "Gagal merender ulang gambar soal.",
+      });
+    } finally {
+      setRerenderingColor(false);
     }
   }
 
@@ -454,6 +523,26 @@ export default function JobReviewPage() {
                 ))}
               </select>
             </div>
+
+            <div className="flex items-center gap-1.5 ml-auto">
+              <Palette className="h-3.5 w-3.5 text-studio-muted" aria-hidden="true" />
+              <button
+                type="button"
+                disabled={rerenderingColor || loading}
+                onClick={() => handleRerenderColorMode("natural")}
+                className="rounded-lg border border-[#D8E1D2] bg-white px-2.5 py-1.5 text-xs font-semibold text-brand-ink hover:bg-studio-banner disabled:opacity-50"
+              >
+                {rerenderingColor ? "Merender..." : "Render Warna Asli"}
+              </button>
+              <button
+                type="button"
+                disabled={rerenderingColor || loading}
+                onClick={() => handleRerenderColorMode("red_monochrome")}
+                className="rounded-lg border border-[#D8E1D2] bg-white px-2.5 py-1.5 text-xs font-semibold text-studio-muted hover:bg-studio-banner disabled:opacity-50"
+              >
+                Gaya Merah 4 Warna
+              </button>
+            </div>
           </div>
         </div>
 
@@ -519,7 +608,7 @@ export default function JobReviewPage() {
                   )}
 
                   <div className="space-y-5">
-                    {babDrafts.map((draft) => (
+                    {babDrafts.map((draft, idx) => (
                       <DraftCard
                         key={draft.id}
                         draft={draft}
@@ -529,6 +618,10 @@ export default function JobReviewPage() {
                         pastelColors={settings?.warna_pastel}
                         imageVersion={imageVersions[draft.id] || 0}
                         busy={busyDraftId === draft.id}
+                        canMoveUp={idx > 0}
+                        canMoveDown={idx < babDrafts.length - 1}
+                        availableBabs={babNumbers}
+                        onMove={handleMoveDraft}
                         onSaveEdit={handleSaveEdit}
                         onApprove={handleApprove}
                         onReject={handleReject}
@@ -549,9 +642,9 @@ export default function JobReviewPage() {
       {!loading && job && (
         <footer
           aria-label="Ringkasan persetujuan dan ekspor"
-          className="fixed bottom-0 inset-x-0 z-20 border-t border-slate-200 bg-white/95 backdrop-blur shadow-[0_-4px_20px_rgba(15,23,42,0.08)]"
+          className="fixed bottom-0 inset-x-0 lg:left-[246px] z-20 border-t border-studio-border bg-white/95 backdrop-blur shadow-[0_-4px_20px_rgba(16,61,52,0.08)]"
         >
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
+          <div className="max-w-[1500px] mx-auto px-5 lg:px-11 py-3.5 flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-3">
                 <p className="text-sm sm:text-base font-bold text-brand-navy">
@@ -637,9 +730,9 @@ export default function JobReviewPage() {
                 type="button"
                 disabled={sendingAdmin || approvedCount === 0}
                 onClick={handleSendToAdmin}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-brand-navy px-4 py-2 text-xs sm:text-sm font-bold text-white hover:bg-brand-navy-dark disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-[10px] bg-studio-terracotta px-4 py-2 text-xs sm:text-sm font-bold text-white hover:bg-studio-terracotta-dark disabled:opacity-50 transition-colors"
               >
-                <Send className="h-4 w-4 text-brand-green" aria-hidden="true" />
+                <Send className="h-4 w-4 text-studio-lime" aria-hidden="true" />
                 <span>
                   {sendingAdmin ? "Mengirim..." : "Kirim ke web admin"}
                 </span>

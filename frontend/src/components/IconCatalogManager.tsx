@@ -1,11 +1,22 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Edit2, Plus, Save, Search, Trash2, X } from "lucide-react";
+import {
+  Edit2,
+  Loader2,
+  Plus,
+  Save,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import {
   ApiError,
   createIcon,
   deleteIcon,
+  generateIconSuggestion,
   updateIcon,
 } from "@/lib/api";
 import { twemojiSvgUrl } from "@/lib/composition";
@@ -38,6 +49,10 @@ export function IconCatalogManager({
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [svgContent, setSvgContent] = useState("");
+  const [svgFileName, setSvgFileName] = useState("");
+  const [genQuery, setGenQuery] = useState("");
+  const [generatingIcon, setGeneratingIcon] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const filtered = useMemo(() => {
@@ -78,6 +93,71 @@ export function IconCatalogManager({
     setEditingId(null);
     setShowAddForm(false);
     setForm(EMPTY_FORM);
+    setSvgContent("");
+    setSvgFileName("");
+    setGenQuery("");
+  }
+
+  async function handleGenerateIcon() {
+    if (!genQuery.trim()) {
+      onFeedback("error", "Ketik nama benda terlebih dahulu untuk generate ikon.");
+      return;
+    }
+    setGeneratingIcon(true);
+    try {
+      const res = await generateIconSuggestion(genQuery.trim());
+      const s = res.suggestion;
+      setForm({
+        kode_hex: s.kode_hex || "",
+        nama_id: s.nama_id || "",
+        kata_utama: s.kata_utama || s.nama_id || "",
+        ambigu: Boolean(s.ambigu),
+        sinonim: (s.sinonim || []).join(", "),
+        nama_en: s.nama_en || "",
+        deskripsi_netral: s.deskripsi_netral || "",
+        deskripsi_netral_en: s.deskripsi_netral_en || "",
+        tag: (s.tag || []).join(", "),
+      });
+      setSvgContent("");
+      setSvgFileName("");
+      onFeedback(
+        "success",
+        res.already_exists
+          ? `Detail ikon '${s.nama_id}' (${s.kode_hex}) ditemukan, namun kode_hex ini sudah ada di katalog.`
+          : `Detail ikon '${s.nama_id}' (${s.kode_hex}) berhasil digenerate${
+              res.svg_cached ? " & SVG Twemoji terunduh" : ""
+            }. Periksa lalu klik Simpan Ikon.`
+      );
+    } catch (err) {
+      onFeedback(
+        "error",
+        err instanceof ApiError ? err.message : "Gagal generate ikon otomatis."
+      );
+    } finally {
+      setGeneratingIcon(false);
+    }
+  }
+
+  async function handleSvgUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    if (!text.toLowerCase().includes("<svg")) {
+      onFeedback("error", "File yang diunggah bukan berkas SVG yang valid.");
+      return;
+    }
+    setSvgContent(text);
+    setSvgFileName(file.name);
+    if (!form.kode_hex.trim()) {
+      const slug = file.name
+        .replace(/\.svg$/i, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "_");
+      setForm((prev) => ({
+        ...prev,
+        kode_hex: `custom_${slug || Date.now()}`,
+      }));
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -100,6 +180,7 @@ export function IconCatalogManager({
           .split(",")
           .map((t) => t.trim().toLowerCase())
           .filter(Boolean),
+        ...(svgContent ? { svg_content: svgContent } : {}),
       };
 
       if (editingId) {
@@ -169,7 +250,7 @@ export function IconCatalogManager({
               setShowAddForm(true);
             }
           }}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-brand-navy px-4 py-2 text-sm font-semibold text-white hover:bg-brand-navy-dark"
+          className="inline-flex items-center gap-1.5 rounded-[10px] bg-studio-terracotta px-4 py-2 text-sm font-bold text-white hover:bg-studio-terracotta-dark"
         >
           {showAddForm ? (
             <>
@@ -178,8 +259,8 @@ export function IconCatalogManager({
             </>
           ) : (
             <>
-              <Plus className="h-4 w-4 text-brand-green" aria-hidden="true" />
-              <span>Tambah Ikon Baru</span>
+              <Plus className="h-4 w-4 text-studio-lime" aria-hidden="true" />
+              <span>Generate / Tambah Ikon Baru</span>
             </>
           )}
         </button>
@@ -188,11 +269,94 @@ export function IconCatalogManager({
       {showAddForm && (
         <form
           onSubmit={handleSubmit}
-          className="rounded-xl border border-brand-navy/30 bg-brand-navy-light/40 p-5 space-y-4"
+          className="rounded-2xl border border-[#DCE6CF] bg-studio-banner/60 p-5 space-y-4"
         >
-          <h3 className="text-sm font-bold text-brand-navy">
-            {editingId ? "Edit Ikon Katalog" : "Tambah Ikon Twemoji Baru"}
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-brand-ink">
+              {editingId
+                ? "Edit Ikon Katalog"
+                : "Generate Ikon Otomatis (AI + Twemoji) atau Unggah SVG Custom"}
+            </h3>
+          </div>
+
+          {!editingId && (
+            <div className="rounded-xl border border-[#D8E1D2] bg-white p-3.5 space-y-3">
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="flex-1 min-w-[200px]">
+                  <label
+                    htmlFor="generate-icon-query"
+                    className="block text-xs font-semibold text-brand-ink mb-1"
+                  >
+                    Generate Otomatis dari Nama Benda (AI + Twemoji)
+                  </label>
+                  <input
+                    id="generate-icon-query"
+                    type="text"
+                    value={genQuery}
+                    onChange={(e) => setGenQuery(e.target.value)}
+                    disabled={generatingIcon || saving}
+                    placeholder="Contoh: pizza, penguin, stroberi, kaktus, gitar..."
+                    className="w-full rounded-lg border border-slate-300 bg-studio-input px-3 py-2 text-sm"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={generatingIcon || saving || !genQuery.trim()}
+                  onClick={handleGenerateIcon}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-studio-terracotta px-4 py-2 text-xs font-bold text-white hover:bg-studio-terracotta-dark disabled:opacity-50"
+                >
+                  {generatingIcon ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <span>Mencari &amp; mengisi...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5 text-studio-lime" aria-hidden="true" />
+                      <span>Generate Ikon</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-brand-ink cursor-pointer">
+                  <Upload className="h-3.5 w-3.5 text-studio-muted" aria-hidden="true" />
+                  <span>Atau unggah file SVG custom:</span>
+                  <input
+                    type="file"
+                    accept=".svg,image/svg+xml"
+                    onChange={handleSvgUpload}
+                    className="text-xs font-normal"
+                  />
+                </label>
+
+                {form.kode_hex && (
+                  <div className="inline-flex items-center gap-2 rounded-lg bg-[#FDE5C9] border border-[#E1E6DC] px-2.5 py-1.5">
+                    {svgContent ? (
+                      <span
+                        className="h-8 w-8 inline-block overflow-hidden"
+                        dangerouslySetInnerHTML={{ __html: svgContent }}
+                      />
+                    ) : (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={
+                          twemojiSvgUrl(form.kode_hex) ||
+                          `/api/backend/icons/${encodeURIComponent(form.kode_hex)}/svg`
+                        }
+                        alt={`Pratinjau ${form.nama_id || form.kode_hex}`}
+                        className="h-8 w-8 object-contain"
+                      />
+                    )}
+                    <span className="text-xs font-semibold text-brand-ink">
+                      {svgFileName ? `Custom: ${svgFileName}` : `Pratinjau (${form.kode_hex})`}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>

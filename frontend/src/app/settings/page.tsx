@@ -127,6 +127,31 @@ export default function SettingsPage() {
     }
   }
 
+  async function handleSaveIconColorMode(mode: "natural" | "red_monochrome") {
+    setSaving(true);
+    try {
+      const res = await updateSettings({ gaya_warna_ikon: mode });
+      setSettings(res.settings);
+      showFeedback(
+        "success",
+        `Gaya pewarnaan ikon bawaan diubah ke ${
+          mode === "natural"
+            ? "Warna Asli Objek (Twemoji + garis tepi tipis)"
+            : "Gaya Merah 4 Warna"
+        }.`
+      );
+    } catch (err) {
+      showFeedback(
+        "error",
+        err instanceof ApiError
+          ? err.message
+          : "Gagal menyimpan gaya warna ikon."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleSavePastels(nextColors: string[]) {
     setSaving(true);
     try {
@@ -370,11 +395,62 @@ export default function SettingsPage() {
                 role="tabpanel"
                 id="panel-pastel"
                 aria-labelledby="tab-pastel"
-                className="space-y-5 max-w-2xl"
+                className="space-y-6 max-w-2xl"
               >
+                <div className="rounded-xl border border-[#DCE6CF] bg-studio-banner/60 p-4 space-y-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-brand-ink">
+                      Gaya Pewarnaan Ikon saat Pembuatan Soal
+                    </h3>
+                    <p className="text-xs text-studio-muted mt-0.5">
+                      Pilih apakah ikon pada kartu 980×780 mempertahankan warna
+                      asli objek Twemoji atau diwarnai ulang ke palet merah 4
+                      warna.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleSaveIconColorMode("natural")}
+                      className={`rounded-xl border p-3.5 text-left transition-colors ${
+                        (settings.gaya_warna_ikon || "natural") === "natural"
+                          ? "border-brand-navy bg-white ring-2 ring-brand-navy/20"
+                          : "border-[#D8E1D2] bg-white/70 hover:bg-white"
+                      }`}
+                    >
+                      <p className="text-sm font-bold text-brand-ink">
+                        Warna Asli Objek (Direkomendasikan)
+                      </p>
+                      <p className="text-xs text-studio-muted mt-1">
+                        Warna asli Twemoji penuh (pisang kuning, daun hijau,
+                        apel merah) dengan garis tepi tipis #6B2226.
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleSaveIconColorMode("red_monochrome")}
+                      className={`rounded-xl border p-3.5 text-left transition-colors ${
+                        settings.gaya_warna_ikon === "red_monochrome"
+                          ? "border-brand-navy bg-white ring-2 ring-brand-navy/20"
+                          : "border-[#D8E1D2] bg-white/70 hover:bg-white"
+                      }`}
+                    >
+                      <p className="text-sm font-bold text-brand-ink">
+                        Gaya Merah 4 Warna (Klasik)
+                      </p>
+                      <p className="text-xs text-studio-muted mt-1">
+                        Palet monokrom putih, merah #D93A3C, merah tua #9C1F26,
+                        dan garis tepi #6B2226 di latar krem.
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
                 <p className="text-sm text-slate-600">
-                  Warna latar pastel yang digunakan bergiliran pada kartu soal
-                  rebus (teks label dan tanda + berwarna <code>#232842</code>).
+                  Warna latar kartu soal rebus (bawaan latar krem{" "}
+                  <code>#FDE5C9</code>).
                 </p>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">

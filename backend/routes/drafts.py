@@ -19,6 +19,7 @@ from backend.services.generator_service import (
     cycle_draft_background,
     get_runtime_settings,
     load_icon_catalog,
+    move_draft_position,
     regenerate_single_draft,
     render_draft_image_if_eligible,
     revalidate_job_drafts,
@@ -169,8 +170,11 @@ def update_draft(draft_id: int):
 
     db.session.commit()
 
-    # Jalankan validator ulang dan hitung ulang skor kesulitan
-    summary = revalidate_job_drafts(draft.job, reassign_difficulty=False)
+    # Jalankan validator ulang dan hitung ulang skor kesulitan (urutkan ulang nomor bila level berubah)
+    level_changed = bool("kesulitan" in data and data["kesulitan"])
+    summary = revalidate_job_drafts(
+        draft.job, reassign_difficulty=False, renumber_by_level=level_changed
+    )
     db.session.refresh(draft)
 
     # Jika soal yang sudah disetujui menjadi gagal validasi setelah diedit, kembalikan ke status draf
@@ -289,6 +293,45 @@ def change_draft_background(draft_id: int):
             {
                 "draft": updated.to_dict(),
                 "warna_latar": next_color,
+            }
+        ),
+        200,
+    )
+
+
+@drafts_bp.post("/<int:draft_id>/move")
+@jwt_required()
+def move_draft(draft_id: int):
+    """Pindahkan urutan soal (naik/turun dalam bab atau pindah ke bab lain)."""
+    draft = db.session.get(Draft, draft_id)
+    if not draft:
+        return jsonify({"error": "Draf tidak ditemukan."}), 404
+
+    data = request.get_json(silent=True) or {}
+    direction = data.get("direction")
+    target_bab = data.get("target_bab")
+
+    if direction not in ("up", "down", None) or (direction is None and target_bab is None):
+        return (
+            jsonify(
+                {
+                    "error": "Sertakan 'direction' ('up'/'down') atau 'target_bab' (nomor bab tujuan)."
+                }
+            ),
+            400,
+        )
+
+    updated, summary = move_draft_position(
+        draft,
+        direction=str(direction) if direction else None,
+        target_bab=int(target_bab) if target_bab is not None else None,
+    )
+    return (
+        jsonify(
+            {
+                "draft": updated.to_dict(),
+                "job": updated.job.to_dict(include_drafts=True),
+                "ringkasan": summary,
             }
         ),
         200,

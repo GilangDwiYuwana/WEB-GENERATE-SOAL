@@ -223,5 +223,39 @@ class MockLLMProvider(LLMProvider):
             self._record_usage(est_in, max(1, len(out.split())))
             return out
 
+        if task == "suggest_icon_metadata":
+            q = str(context.get("query", "benda")).strip().lower()
+            presets = {
+                "pizza": ("1f355", "pizza", "pizza", "potongan segitiga keemasan berlapis lelehan kuning dan bulatan merah", "a golden triangular wedge topped with melted yellow layer and red circles", ["makanan"]),
+                "penguin": ("1f427", "penguin", "penguin", "hewan berbulu hitam putih berparuh oranye kecil", "a black and white flightless creature with a small orange beak", ["hewan"]),
+                "bola": ("26bd", "bola", "soccer", "bulatan putih bermotif segi lima hitam simetris", "a white sphere patterned with black pentagons", ["olahraga"]),
+                "kaktus": ("1f335", "kaktus", "cactus", "tanaman hijau tegak berlengan lengkung di kiri dan kanan", "a tall green desert plant with curved arms on each side", ["alam"]),
+                "stroberi": ("1f353", "stroberi", "strawberry", "bentuk merah mengerucut berbintik kecil dengan mahkota daun hijau", "a red tapered berry dotted with tiny seeds and a green leafy crown", ["buah"]),
+            }
+            if q in presets:
+                hx, nid, nen, d_id, d_en, tags = presets[q]
+            else:
+                clean = "".join(ch for ch in q if ch.isalpha()) or "objek"
+                hx, nid, nen = "1f355", clean, clean
+                d_id = "bentuk ilustrasi berwarna cerah dengan garis tepi rapi"
+                d_en = "a brightly colored illustrated object with crisp outlines"
+                tags = ["umum"]
+            out = json.dumps(
+                {
+                    "kode_hex": hx,
+                    "nama_id": nid,
+                    "kata_utama": nid,
+                    "nama_en": nen,
+                    "ambigu": False,
+                    "sinonim": [],
+                    "deskripsi_netral": d_id,
+                    "deskripsi_netral_en": d_en,
+                    "tag": tags,
+                },
+                ensure_ascii=False,
+            )
+            self._record_usage(est_in, max(1, len(out.split())))
+            return out
+
         self._record_usage(est_in, 1)
         return "{}"

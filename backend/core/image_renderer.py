@@ -43,6 +43,11 @@ COLOR_GREY = "#8A8A8A"
 
 ICON_RENDER_SIZE = 270
 SVG_STROKE_WIDTH_36 = "0.32"
+SVG_NATURAL_STROKE_WIDTH_36 = "0.26"
+
+ICON_COLOR_MODE_NATURAL = "natural"
+ICON_COLOR_MODE_RED = "red_monochrome"
+DEFAULT_ICON_COLOR_MODE = ICON_COLOR_MODE_NATURAL
 
 TWEMOJI_SVG_BASE = (
     "https://raw.githubusercontent.com/twitter/twemoji/master/assets/svg"
@@ -192,6 +197,38 @@ def recolor_twemoji_svg(svg_bytes: bytes) -> bytes:
         {
             "stroke": COLOR_OUTLINE,
             "stroke-width": SVG_STROKE_WIDTH_36,
+            "stroke-linejoin": "round",
+            "stroke-linecap": "round",
+        },
+    )
+    for ch in children:
+        wrapper.append(ch)
+    root.append(wrapper)
+
+    return ET.tostring(root, encoding="utf-8", xml_declaration=False)
+
+
+def outline_twemoji_svg_natural(svg_bytes: bytes) -> bytes:
+    """Pertahankan warna asli objek Twemoji + tambahkan garis tepi tipis #6B2226 agar rapi di latar krem."""
+    ET.register_namespace("", "http://www.w3.org/2000/svg")
+    root = ET.fromstring(svg_bytes)
+
+    if root.get("viewBox") == "0 0 36 36":
+        root.set("viewBox", "-0.6 -0.6 37.2 37.2")
+
+    ns_prefix = ""
+    if root.tag.startswith("{"):
+        ns_prefix = root.tag[: root.tag.index("}") + 1]
+
+    children = list(root)
+    for ch in children:
+        root.remove(ch)
+
+    wrapper = ET.Element(
+        f"{ns_prefix}g",
+        {
+            "stroke": COLOR_OUTLINE,
+            "stroke-width": SVG_NATURAL_STROKE_WIDTH_36,
             "stroke-linejoin": "round",
             "stroke-linecap": "round",
         },
@@ -390,6 +427,7 @@ def render_rebus_card(
     cache_dir: Path | str = DEFAULT_CACHE_DIR,
     font_path: Path | str = DEFAULT_FONT_PATH,
     icons_by_hex: dict[str, dict[str, Any]] | None = None,
+    icon_color_mode: str = DEFAULT_ICON_COLOR_MODE,
 ) -> RenderResult:
     """Render kartu soal rebus 980x780 PNG (gaya merah di latar krem, kotak 2x2).
 
@@ -445,9 +483,12 @@ def render_rebus_card(
                 )
 
             raw_svg = get_twemoji_svg(kode_hex, cache_dir=cache_dir)
-            recolored_svg = recolor_twemoji_svg(raw_svg)
+            if (icon_color_mode or DEFAULT_ICON_COLOR_MODE).strip().lower() == ICON_COLOR_MODE_RED:
+                styled_svg = recolor_twemoji_svg(raw_svg)
+            else:
+                styled_svg = outline_twemoji_svg_natural(raw_svg)
             icon_img, renderer_used = rasterize_svg_to_image(
-                recolored_svg, size=ICON_RENDER_SIZE
+                styled_svg, size=ICON_RENDER_SIZE
             )
             icon_img.thumbnail(
                 (ICON_RENDER_SIZE, ICON_RENDER_SIZE), Image.Resampling.LANCZOS

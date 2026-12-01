@@ -14,6 +14,8 @@ export interface PackageItem {
   kata_maks: number;
   bahasa_konten: "id" | "en" | "min" | string;
   kesulitan_diizinkan: string[];
+  latest_volume?: number;
+  next_volume?: string;
 }
 
 export interface IconItem {
@@ -36,6 +38,7 @@ export interface RebusItem {
   coret?: string | null;
   teks?: string;
   ikon_id?: number | null;
+  bahasa_ikon?: "id" | "en" | string;
 }
 
 export type ValidationStatus = "lolos" | "perlu_ditinjau" | "gagal";
@@ -148,6 +151,7 @@ export interface RuntimeSettings {
   bobot_skor: DifficultyWeights;
   warna_pastel: string[];
   mode_netral: boolean;
+  gaya_warna_ikon?: "natural" | "red_monochrome" | string;
   kesulitan_diizinkan: string[];
 }
 

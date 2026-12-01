@@ -4,16 +4,25 @@
 
 @layer base {
   html {
-    font-family: "Poppins", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
-      Roboto, sans-serif;
-    color: #232842;
-    background-color: #f4f7fb;
+    color-scheme: light;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
+      system-ui, sans-serif;
+    color: #193c35;
+    background-color: #f4f6f1;
   }
 
-  /* Indikator fokus yang jelas untuk navigasi keyboard */
+  /* Indikator fokus yang jelas (seragam dengan Studio Konten Main Yuk) */
   *:focus-visible {
-    outline: 3px solid #10b27d;
-    outline-offset: 2px;
+    outline: 3px solid #b7442a;
+    outline-offset: 3px;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  select,
+  textarea {
+    background-color: #fbfcf8;
+    border-color: #d8e1d2;
+    color: #24483a;
   }
 }
 
@@ -22,7 +31,7 @@
   left: -9999px;
   top: 0;
   z-index: 100;
-  background: #1f4e79;
+  background: #103d34;
   color: #ffffff;
   padding: 0.75rem 1.25rem;
   font-weight: 600;

@@ -249,7 +249,11 @@ def test_english_rebus_marks_manual_image_and_manual_rebus_edit(client, auth_hea
         json={"paket_id": id_pkg, "tema": "Peribahasa", "jumlah": 2, "bahasa": "id"},
     )
     assert gen_id.status_code == 201
-    draft_id = gen_id.get_json()["job"]["drafts"][0]["id"]
+    drafts_id = gen_id.get_json()["job"]["drafts"]
+    draft_id = next(
+        (d["id"] for d in drafts_id if d["jawaban_utama"] == "BUNGA KAMBOJA"),
+        drafts_id[0]["id"],
+    )
 
     icons = client.get("/api/icons", headers=auth_headers).get_json()["icons"]
     by_hex = {ic["kode_hex"]: ic["id"] for ic in icons}
@@ -399,10 +403,233 @@ def test_generator_filters_overlength_and_unsolvable_llm_candidates(app):
             nama_volume="Vol. Filter",
         )
         answers = [d.jawaban_utama for d in job.drafts]
-        assert answers == ["BUNGA KAMBOJA", "KUCING BURUK"]
+        assert set(answers) == {"BUNGA KAMBOJA", "KUCING BURUK"}
+        # Urutan terurut dari skor terendah ke tertinggi (#1 = KUCING BURUK, #2 = BUNGA KAMBOJA)
+        assert [d.urutan for d in sorted(job.drafts, key=lambda x: x.urutan)] == [1, 2]
         for d in job.drafts:
             assert d.gambar_status == "otomatis"
             assert 3 <= len(d.rebus) <= 4
             assert d.validasi["bisa_disetujui"] is True
+
+
+def test_vania_features_auto_volume_level_order_move_mix_and_icon_gen(client, auth_headers):
+    # 1. Auto-lanjut nomor Volume dari seri eksisting
+    pkgs = client.get("/api/packages", headers=auth_headers).get_json()["packages"]
+    en_pkg = next(p for p in pkgs if p["nama"] == "English - Beginner")
+    assert en_pkg["latest_volume"] == 37
+    assert en_pkg["next_volume"] == "Vol. 38"
+
+    id_pkg = next(p for p in pkgs if p["nama"] == "Tebak Peribahasa Populer")
+    assert id_pkg["next_volume"] == "Vol. 5"
+
+    # 2. Tema opsional + urutan level Mudah -> Sedang -> Sulit dengan tanda #1..#10 per Bab
+    gen_resp = client.post(
+        "/api/generate",
+        headers=auth_headers,
+        json={
+            "paket_id": id_pkg["id"],
+            "tema": "",
+            "nama_volume": "Vol. 5",
+            "jumlah": 20,
+            "jumlah_bab": 2,
+            "bahasa": "mix",
+            "gaya_warna_ikon": "natural",
+        },
+    )
+    assert gen_resp.status_code == 201
+    job = gen_resp.get_json()["job"]
+    assert job["tema"] == id_pkg["nama"]
+
+    # Setelah Vol. 5 dibuat, paket otomatis melanjutkan ke Vol. 6
+    pkg_after = client.get(f"/api/packages/{id_pkg['id']}", headers=auth_headers).get_json()
+    assert pkg_after["next_volume"] == "Vol. 6"
+
+    # Cek penomoran #1..#10 per bab & urutan level Mudah -> Sedang -> Sulit
+    rank = {"Mudah": 0, "Sedang": 1, "Sulit": 2}
+    for bab_num in (1, 2):
+        bab_drafts = sorted(
+            [d for d in job["drafts"] if d["bab"] == bab_num],
+            key=lambda x: x["urutan"],
+        )
+        assert [d["urutan"] for d in bab_drafts] == list(range(1, 11))
+        levels = [rank[d["kesulitan"]] for d in bab_drafts]
+        assert levels == sorted(levels)
+        # Cek mode campuran: minimal 1 ikon EN & 1 ikon ID dalam 1 gambar soal
+        first_langs = {
+            c.get("bahasa_ikon")
+            for c in bab_drafts[0]["rebus"]
+            if c.get("tipe") == "ikon"
+        }
+        assert first_langs == {"id", "en"}
+
+    # 3. Fitur pindah soal (naik/turun & pindah bab)
+    bab1 = sorted(
+        [d for d in job["drafts"] if d["bab"] == 1], key=lambda x: x["urutan"]
+    )
+    first_id, second_id = bab1[0]["id"], bab1[1]["id"]
+    move_down = client.post(
+        f"/api/drafts/{first_id}/move",
+        headers=auth_headers,
+        json={"direction": "down"},
+    )
+    assert move_down.status_code == 200
+    assert move_down.get_json()["draft"]["urutan"] == 2
+
+    move_bab = client.post(
+        f"/api/drafts/{second_id}/move",
+        headers=auth_headers,
+        json={"target_bab": 2},
+    )
+    assert move_bab.status_code == 200
+    assert move_bab.get_json()["draft"]["bab"] == 2
+
+    # 4. Generate Ikon otomatis + unggah SVG custom
+    gen_icon = client.post(
+        "/api/icons/generate",
+        headers=auth_headers,
+        json={"query": "pizza"},
+    )
+    assert gen_icon.status_code == 200
+    sugg = gen_icon.get_json()["suggestion"]
+    assert sugg["kode_hex"] == "1f355"
+    assert sugg["nama_id"] == "pizza"
+
+    custom_create = client.post(
+        "/api/icons",
+        headers=auth_headers,
+        json={
+            "kode_hex": "custom_bintang_uji",
+            "nama_id": "bintang_uji",
+            "kata_utama": "bintang",
+            "nama_en": "star",
+            "deskripsi_netral": "bentuk bersudut lima berwarna kuning cerah",
+            "svg_content": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><circle cx="18" cy="18" r="14" fill="#FFD43B"/></svg>',
+        },
+    )
+    assert custom_create.status_code == 201
+    svg_resp = client.get("/api/icons/custom_bintang_uji/svg", headers=auth_headers)
+    assert svg_resp.status_code == 200
+    assert b"#FFD43B" in svg_resp.data
+    # Bersihkan berkas SVG uji agar tidak mengotori cache proyek
+    from pathlib import Path
+    test_svg = Path(client.application.config["TWEMOJI_CACHE_DIR"]) / "custom_bintang_uji.svg"
+    if test_svg.exists():
+        test_svg.unlink()
+
+
+def test_unique_icons_across_volume_no_repetition(app):
+    import json
+    from backend.models import Package
+    from backend.services.generator_service import generate_job_with_drafts
+    from backend.services.llm.base import LLMProvider
+
+    # 20 frasa Indonesia beragam agar setiap soal dapat disusun tanpa pengulangan kode_hex
+    diverse_phrases = [
+        "BUNGA KAMBOJA",
+        "KUCING BURUK",
+        "NASI BUBUR",
+        "MATA HARI",
+        "BUAH TANGAN",
+        "KAKI SERIBU",
+        "BATU KARANG",
+        "BULAN MADU",
+        "DAUN SIRIH",
+        "ROTI BAKAR",
+        "API UNGGUN",
+        "IKAN MAS",
+        "KUDA NIL",
+        "ULAR NAGA",
+        "RUMAH SAKIT",
+        "BUKU TULIS",
+        "PINTU MASUK",
+        "KAPAL SELAM",
+        "KUNCI PINTU",
+        "TOPI MIRING",
+        "BAJU BARU",
+        "SEPATU RODA",
+        "PISANG GORENG",
+        "MANGGA MUDA",
+        "AYAM GORENG",
+        "SAPI PERAH",
+        "BEBEK BAKAR",
+        "SINGA LAUT",
+        "GAJAH MADA",
+        "KATAK HIJAU",
+        "POHON BERINGIN",
+        "AWAN MENDUNG",
+        "BINTANG JATUH",
+        "GUNUNG MERAPI",
+        "PALU HAKIM",
+        "PISAU DAPUR",
+        "LILIN MALAM",
+        "CINCIN EMAS",
+        "KURSI TAMU",
+        "TANGGA NADA",
+    ]
+
+    class DiverseLLM(LLMProvider):
+        provider_name = "gemini"
+        model_name = "fake-gemini-diverse"
+
+        def _complete_json(self, system_prompt, user_prompt, context):
+            task = context.get("task")
+            if task == "propose_answers":
+                return json.dumps(
+                    {
+                        "soal": [
+                            {"jawaban_utama": p, "usulan_kesulitan": "Mudah"}
+                            for p in diverse_phrases
+                        ]
+                    }
+                )
+            if task == "write_question_texts_batch":
+                items = context.get("items") or []
+                return json.dumps(
+                    {
+                        "items": [
+                            {
+                                "urutan": it["urutan"],
+                                "petunjuk": "Petunjuk singkat tanpa membocorkan jawaban utama.",
+                                "penjelasan": it.get("penjelasan_bahan") or "Penjelasan.",
+                                "deskripsi_visual": it.get("deskripsi_bahan") or "Deskripsi.",
+                            }
+                            for it in items
+                        ]
+                    }
+                )
+            return json.dumps(
+                {
+                    "petunjuk": "Petunjuk singkat tanpa membocorkan jawaban utama.",
+                    "penjelasan": context.get("penjelasan_bahan") or "Penjelasan.",
+                    "deskripsi_visual": context.get("deskripsi_bahan") or "Deskripsi.",
+                }
+            )
+
+    with app.app_context():
+        pkg = Package.query.filter_by(bahasa_konten="id").first()
+        job, _ = generate_job_with_drafts(
+            package=pkg,
+            tema="Uji Unik 20 Soal",
+            jumlah=20,
+            catatan="",
+            bahasa="id",
+            komposisi_override=None,
+            llm=DiverseLLM(),
+            jumlah_bab=2,
+            nama_volume="Vol. 99",
+        )
+        assert len(job.drafts) == 20
+        all_hexes: list[str] = []
+        for d in job.drafts:
+            assert 3 <= len(d.rebus) <= 4
+            for c in d.rebus:
+                if c.get("tipe") == "ikon":
+                    all_hexes.append(c["kode_hex"])
+        # Tidak boleh ada satupun ikon (kode_hex) yang terulang di seluruh 20 soal
+        assert len(all_hexes) == len(set(all_hexes)), (
+            f"Ditemukan ikon berulang: total={len(all_hexes)}, unik={len(set(all_hexes))}"
+        )
+
+
 
 

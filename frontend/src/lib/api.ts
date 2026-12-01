@@ -85,13 +85,14 @@ export function fetchPackages() {
 // --- Generate & Jobs ---
 export function createGenerationJob(payload: {
   paket_id: number;
-  tema: string;
+  tema?: string;
   nama_volume?: string;
   jumlah: number;
   jumlah_bab?: number;
   catatan: string;
   bahasa: string;
   komposisi?: Record<string, number>;
+  gaya_warna_ikon?: "natural" | "red_monochrome" | string;
 }) {
   return requestJson<{ job: GenerationJob; ringkasan: JobSummary }>(
     "/api/backend/generate",
@@ -100,6 +101,21 @@ export function createGenerationJob(payload: {
       body: JSON.stringify(payload),
     }
   );
+}
+
+export function rerenderJobImages(
+  jobId: number | string,
+  gayaWarnaIkon: "natural" | "red_monochrome"
+) {
+  return requestJson<{
+    rendered: number;
+    gaya_warna_ikon: string;
+    job: GenerationJob;
+    ringkasan: JobSummary;
+  }>(`/api/backend/jobs/${jobId}/rerender-images`, {
+    method: "POST",
+    body: JSON.stringify({ gaya_warna_ikon: gayaWarnaIkon }),
+  });
 }
 
 export function fetchJobs() {
@@ -253,6 +269,20 @@ export function regenerateDraft(draftId: number, catatan?: string) {
   );
 }
 
+export function moveDraft(
+  draftId: number,
+  payload: { direction?: "up" | "down"; target_bab?: number }
+) {
+  return requestJson<{
+    draft: DraftItem;
+    job: GenerationJob;
+    ringkasan: JobSummary;
+  }>(`/api/backend/drafts/${draftId}/move`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 // --- Katalog Ikon ---
 export function fetchIcons(query?: string) {
   const qs = query ? `?q=${encodeURIComponent(query)}` : "";
@@ -261,7 +291,20 @@ export function fetchIcons(query?: string) {
   );
 }
 
-export function createIcon(payload: Omit<IconItem, "id">) {
+export function generateIconSuggestion(query: string) {
+  return requestJson<{
+    suggestion: Omit<IconItem, "id">;
+    svg_cached: boolean;
+    already_exists: boolean;
+  }>("/api/backend/icons/generate", {
+    method: "POST",
+    body: JSON.stringify({ query }),
+  });
+}
+
+export function createIcon(
+  payload: Omit<IconItem, "id"> & { svg_content?: string }
+) {
   return requestJson<IconItem>("/api/backend/icons", {
     method: "POST",
     body: JSON.stringify(payload),

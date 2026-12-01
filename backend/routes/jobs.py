@@ -21,6 +21,7 @@ from backend.services.generator_service import (
     build_job_export_zip,
     generate_job_with_drafts,
     get_sorted_approved_export_data,
+    rerender_job_images,
 )
 from backend.services.llm import LLMError, get_llm_provider
 
@@ -93,16 +94,17 @@ def generate_questions():
 
     data = request.get_json(silent=True) or {}
     paket_id = data.get("paket_id")
-    tema = str(data.get("tema", "")).strip()
+    tema = str(data.get("tema", "") or "").strip()
 
     if not paket_id:
         return jsonify({"error": "paket_id wajib diisi."}), 400
-    if not tema:
-        return jsonify({"error": "tema wajib diisi."}), 400
 
     package = db.session.get(Package, int(paket_id))
     if not package:
         return jsonify({"error": "Paket tidak ditemukan."}), 404
+
+    if not tema:
+        tema = package.nama
 
     jumlah = int(data.get("jumlah") or package.jumlah_soal or 10)
     if jumlah < 1 or jumlah > 50:
@@ -116,6 +118,7 @@ def generate_questions():
     catatan = str(data.get("catatan", "") or "")
     bahasa = data.get("bahasa")
     komposisi_override = data.get("komposisi")
+    gaya_warna_ikon = data.get("gaya_warna_ikon")
 
     try:
         llm = get_llm_provider(current_app.config)
@@ -129,6 +132,7 @@ def generate_questions():
             llm=llm,
             jumlah_bab=jumlah_bab,
             nama_volume=nama_volume,
+            gaya_warna_ikon=str(gaya_warna_ikon).strip() if gaya_warna_ikon else None,
         )
     except LLMError as exc:
         return jsonify({"error": f"Gagal memanggil AI: {exc}"}), 502
@@ -161,6 +165,32 @@ def get_job(job_id: int):
     return (
         jsonify(
             {
+                "job": job.to_dict(include_drafts=True),
+                "ringkasan": _job_composition_summary(job),
+            }
+        ),
+        200,
+    )
+
+
+@jobs_bp.post("/jobs/<int:job_id>/rerender-images")
+@jwt_required()
+def rerender_job_all_images(job_id: int):
+    job = db.session.get(GenerationJob, job_id)
+    if not job:
+        return jsonify({"error": "Job tidak ditemukan."}), 404
+
+    data = request.get_json(silent=True) or {}
+    mode = str(data.get("gaya_warna_ikon") or "").strip().lower() or None
+    if mode and mode not in ("natural", "red_monochrome"):
+        return jsonify({"error": "gaya_warna_ikon harus 'natural' atau 'red_monochrome'."}), 400
+
+    count = rerender_job_images(job, icon_color_mode=mode)
+    return (
+        jsonify(
+            {
+                "rendered": count,
+                "gaya_warna_ikon": mode,
                 "job": job.to_dict(include_drafts=True),
                 "ringkasan": _job_composition_summary(job),
             }

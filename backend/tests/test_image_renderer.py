@@ -18,6 +18,7 @@ from backend.core.image_renderer import (
     COLOR_WHITE,
     ImageRenderError,
     map_hex_color_to_red_palette,
+    outline_twemoji_svg_natural,
     recolor_twemoji_svg,
     render_rebus_card,
 )
@@ -53,6 +54,12 @@ def test_luminance_recolor_mapping_and_svg_outline():
     assert COLOR_DARK_RED in recolored
     assert 'stroke="#6B2226"' in recolored
     assert 'stroke-width="0.32"' in recolored
+
+    # Mode warna asli objek: warna asli (#FFCC4D) tetap utuh + garis tepi tipis #6B2226
+    natural = outline_twemoji_svg_natural(sample_svg).decode("utf-8")
+    assert "#FFCC4D" in natural
+    assert 'stroke="#6B2226"' in natural
+    assert 'stroke-width="0.26"' in natural
 
 
 def test_render_3_cells_and_4_cells_exact_980x780_cream_bg(tmp_path):

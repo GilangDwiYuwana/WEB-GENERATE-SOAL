@@ -15,6 +15,7 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "warna_latar": "#FDE5C9",
     "warna_pastel": ["#FDE5C9"],
     "mode_netral": True,
+    "gaya_warna_ikon": "natural",
     "kesulitan_diizinkan": ["Mudah", "Sedang", "Sulit"],
 }
 
