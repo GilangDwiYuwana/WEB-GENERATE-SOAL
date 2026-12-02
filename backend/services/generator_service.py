@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import logging
+import time
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,12 @@ from backend.services.admin import (
     serialize_questions_json,
 )
 from backend.services.llm.base import LLMError, LLMProvider
+from backend.services.llm.factory import (
+    get_gemini_fallback_order,
+    get_llm_provider,
+    list_comparison_models,
+)
+from backend.services.usage_service import record_llm_usage_summary
 
 logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -57,21 +64,31 @@ def get_runtime_settings() -> dict[str, Any]:
     """Ambil pengaturan aktif dari tabel settings dengan fallback nilai bawaan."""
     rows = {s.kunci: s.nilai for s in Setting.query.all()}
     env_provider = str(current_app.config.get("LLM_PROVIDER", "mock")).strip().lower()
-    env_gemini_model = str(
-        current_app.config.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
-    ).strip()
-    configured_gemini_model = str(rows.get("gemini_model") or "").strip() or env_gemini_model
+    fallback_order = get_gemini_fallback_order(current_app.config)
+    configured_gemini_model = str(rows.get("gemini_model") or "").strip() or "auto"
     rate_limit_enabled_raw = rows.get("rate_limit_enabled")
     rate_limit_enabled = (
         True if rate_limit_enabled_raw is None else bool(rate_limit_enabled_raw)
     )
     active_model = (
-        configured_gemini_model
+        ("Auto (Fallback)" if configured_gemini_model.lower() == "auto" else configured_gemini_model)
         if env_provider == "gemini"
         else str(current_app.config.get("ANTHROPIC_MODEL", ""))
         if env_provider == "anthropic"
         else "mock-deterministic-v1"
     )
+    available_gemini_models: list[str] = ["auto"]
+    for m in [
+        *fallback_order,
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+    ]:
+        if m and m not in available_gemini_models:
+            available_gemini_models.append(m)
+
     return {
         "bobot_skor": rows.get("bobot_skor") or dict(DEFAULT_DIFFICULTY_WEIGHTS),
         "warna_pastel": rows.get("warna_pastel") or list(DEFAULT_PASTEL_COLORS),
@@ -80,12 +97,8 @@ def get_runtime_settings() -> dict[str, Any]:
         "kesulitan_diizinkan": rows.get("kesulitan_diizinkan")
         or ["Mudah", "Sedang", "Sulit"],
         "gemini_model": configured_gemini_model,
-        "gemini_available_models": [
-            "gemini-3.1-flash-lite",
-            "gemini-2.5-flash-lite",
-            "gemini-2.5-flash",
-            "gemini-3.5-flash-lite",
-        ],
+        "gemini_available_models": available_gemini_models,
+        "gemini_fallback_order": fallback_order,
         "llm_provider": env_provider,
         "llm_model": active_model,
         "rate_limit_enabled": rate_limit_enabled,
@@ -93,6 +106,8 @@ def get_runtime_settings() -> dict[str, Any]:
         "rate_limit_window_seconds": int(
             current_app.config.get("GENERATE_RATE_LIMIT_WINDOW_SECONDS", 60)
         ),
+        "token_budget": int(current_app.config.get("TOKEN_BUDGET", 1_000_000)),
+        "comparison_models": list_comparison_models(current_app.config),
     }
 
 
@@ -983,6 +998,8 @@ def generate_job_with_drafts(
             job, reassign_difficulty=False, renumber_by_level=False
         )
 
+    record_llm_usage_summary(job.llm_usage)
+
     logger.info(
         "Job #%d selesai: %d draf (%d bab), panggilan LLM=%s, token=%s",
         job.id,
@@ -1078,9 +1095,11 @@ def regenerate_single_draft(
     render_draft_image_if_eligible(
         draft, icons_by_id=icons_by_id, pastel_colors=palette
     )
-    job.llm_usage = _merge_llm_usage(job.llm_usage, llm.get_usage_summary())
+    call_summary = llm.get_usage_summary()
+    job.llm_usage = _merge_llm_usage(job.llm_usage, call_summary)
 
     db.session.commit()
+    record_llm_usage_summary(call_summary)
     summary = revalidate_job_drafts(job, reassign_difficulty=True, renumber_by_level=True)
     return draft, summary
 
@@ -1217,3 +1236,250 @@ def build_job_export_zip(
                 zf.write(img_path, arcname=f"images/{arc_name}")
 
     return buf.getvalue()
+
+
+def compare_models_generate(
+    *,
+    models: list[str],
+    package: Package,
+    tema: str,
+    jumlah: int,
+    catatan: str,
+    bahasa: str | None,
+    komposisi_override: dict[str, int] | None,
+    jumlah_bab: int = 1,
+    program_game: str = "universal",
+    gaya_komposisi: str = "campuran",
+) -> dict[str, Any]:
+    """Jalankan input yang sama ke beberapa model secara terisolasi (1 model gagal tidak menghentikan yang lain)."""
+    lang = (bahasa or package.bahasa_konten or "id").strip().lower()
+    safe_bab = max(1, min(10, int(jumlah_bab or 1)))
+    runtime_settings = get_runtime_settings()
+    icons, icons_by_id = load_icon_catalog()
+    icons_by_hex = {
+        str(ic.get("kode_hex", "")).strip().lower(): ic
+        for ic in icons_by_id.values()
+    }
+
+    existing_answers = [
+        row[0] for row in db.session.query(ExistingQuestion.jawaban).all()
+    ]
+    existing_drafts = [
+        row[0]
+        for row in db.session.query(Draft.jawaban_utama)
+        .order_by(Draft.id.desc())
+        .all()
+    ]
+    avoid_answers = list(dict.fromkeys(existing_drafts + existing_answers))
+    existing_norms = _collect_existing_norms()
+    other_job_norms = _collect_other_job_draft_norms()
+
+    target_comp = compute_target_composition(
+        jumlah,
+        base_composition=komposisi_override or package.komposisi,
+        allowed_levels=package.kesulitan_diizinkan,
+    )
+    bab_base_comp = komposisi_override or package.komposisi
+    layout_style = "satu_gambar" if gaya_komposisi == "satu_gambar" else "grid_2x2"
+
+    results: list[dict[str, Any]] = []
+    for model_id in models:
+        clean_model = str(model_id or "").strip()
+        if not clean_model:
+            continue
+        t0 = time.perf_counter()
+        try:
+            llm = get_llm_provider(
+                current_app.config,
+                runtime_settings=runtime_settings,
+                model_override=clean_model,
+            )
+            llm.reset_usage()
+            prepared_list = _collect_valid_candidates(
+                package=package,
+                tema=tema,
+                jumlah=jumlah,
+                bahasa=lang,
+                catatan=catatan,
+                avoid_answers=avoid_answers,
+                icons=icons,
+                icons_by_id=icons_by_id,
+                runtime_settings=runtime_settings,
+                llm=llm,
+                program_game=program_game,
+                gaya_komposisi=gaya_komposisi,
+                target_composition=target_comp,
+            )
+
+            per_bab = max(1, (len(prepared_list) + safe_bab - 1) // safe_bab) if prepared_list else 1
+            for idx, prep in enumerate(prepared_list, start=1):
+                prep["urutan"] = idx
+                prep["bab"] = min(safe_bab, ((idx - 1) // per_bab) + 1)
+
+            texts_by_urutan: dict[int, dict[str, str]] = {}
+            for start in range(0, len(prepared_list), 10):
+                chunk = prepared_list[start : start + 10]
+                try:
+                    texts_by_urutan.update(
+                        llm.write_question_texts_batch(
+                            items=chunk,
+                            bahasa=lang,
+                            neutral_mode=runtime_settings["mode_netral"],
+                            catatan=catatan or "",
+                        )
+                    )
+                except LLMError:
+                    pass
+
+            # Petakan kesulitan per bab & validasi tiap soal
+            by_bab: dict[int, list[dict[str, Any]]] = {}
+            for prep in prepared_list:
+                by_bab.setdefault(prep["bab"], []).append(prep)
+
+            drafts_out: list[dict[str, Any]] = []
+            bab_check_errors: list[str] = []
+            for bab_num, bab_items in sorted(by_bab.items()):
+                bab_target = compute_target_composition(
+                    len(bab_items),
+                    base_composition=bab_base_comp,
+                    allowed_levels=package.kesulitan_diizinkan,
+                )
+                assigned = assign_difficulties(
+                    [dict(x) for x in bab_items],
+                    bab_target,
+                    allowed_levels=package.kesulitan_diizinkan,
+                )
+                bab_comp_check = validate_package_composition(
+                    [a["kesulitan"] for a in assigned], bab_target
+                )
+                if not bab_comp_check.get("terpenuhi"):
+                    bab_check_errors.append(
+                        f"Bab {bab_num}: {bab_comp_check.get('pesan')}"
+                    )
+
+                for item in assigned:
+                    idx = item["urutan"]
+                    texts = texts_by_urutan.get(idx) or {}
+                    petunjuk = texts.get("petunjuk") or "Petunjuk singkat soal tebak gambar."
+                    penjelasan = texts.get("penjelasan") or item["penjelasan_bahan"]
+                    deskripsi_visual = texts.get("deskripsi_visual") or item["deskripsi_bahan"]
+                    val = validate_draft(
+                        jawaban_utama=item["jawaban_utama"],
+                        petunjuk=petunjuk,
+                        deskripsi_visual=deskripsi_visual,
+                        rebus=item["rebus"],
+                        varian_jawaban=[],
+                        batas_huruf=package.batas_huruf,
+                        kata_min=package.kata_min,
+                        kata_maks=package.kata_maks,
+                        existing_norms=existing_norms,
+                        other_draft_norms=other_job_norms,
+                        icons_by_id=icons_by_id,
+                        icons_by_hex=icons_by_hex,
+                        neutral_mode=runtime_settings["mode_netral"],
+                        language=lang,
+                        gambar_status=item["gambar_status"],
+                        penjelasan=penjelasan,
+                        kesulitan=item["kesulitan"],
+                        layout_style=(
+                            "satu_gambar"
+                            if (layout_style == "satu_gambar" or len(item["rebus"]) == 1)
+                            else "grid_2x2"
+                        ),
+                    )
+                    drafts_out.append(
+                        {
+                            "bab": bab_num,
+                            "urutan": idx,
+                            "jawaban_utama": item["jawaban_utama"],
+                            "kesulitan": item["kesulitan"],
+                            "kesulitan_skor": item["kesulitan_skor"],
+                            "petunjuk": petunjuk,
+                            "penjelasan": penjelasan,
+                            "rebus": item["rebus"],
+                            "validasi_status": val["status"],
+                        }
+                    )
+
+            total_comp_check = validate_package_composition(
+                [d["kesulitan"] for d in drafts_out], target_comp
+            )
+            count_ok = len(drafts_out) == jumlah
+            struktur_lolos = (
+                count_ok
+                and bool(total_comp_check.get("terpenuhi"))
+                and len(bab_check_errors) == 0
+            )
+            if struktur_lolos:
+                struktur_pesan = (
+                    f"Lolos ({len(drafts_out)} soal · {safe_bab} bab · "
+                    + ", ".join(f"{k} {v}" for k, v in target_comp.items())
+                    + ")"
+                )
+            else:
+                reasons = []
+                if not count_ok:
+                    reasons.append(f"jumlah {len(drafts_out)}/{jumlah}")
+                if not total_comp_check.get("terpenuhi"):
+                    reasons.append(str(total_comp_check.get("pesan") or "komposisi tidak cocok"))
+                reasons.extend(bab_check_errors)
+                struktur_pesan = "Tidak lolos: " + "; ".join(reasons)
+
+            usage_sum = llm.get_usage_summary()
+            wall_ms = int(round((time.perf_counter() - t0) * 1000))
+            if not usage_sum.get("duration_ms"):
+                usage_sum["duration_ms"] = wall_ms
+            record_llm_usage_summary(usage_sum)
+
+            is_na = bool(usage_sum.get("tokens_na")) or usage_sum.get("provider") == "mock"
+            aktual_comp: dict[str, int] = {}
+            for d in drafts_out:
+                lvl = d["kesulitan"]
+                aktual_comp[lvl] = aktual_comp.get(lvl, 0) + 1
+
+            results.append(
+                {
+                    "model": usage_sum.get("model") or clean_model,
+                    "requested_model": clean_model,
+                    "provider": usage_sum.get("provider"),
+                    "status": "sukses",
+                    "error": None,
+                    "jumlah_soal": len(drafts_out),
+                    "struktur_lolos": struktur_lolos,
+                    "struktur_pesan": struktur_pesan,
+                    "komposisi_aktual": aktual_comp,
+                    "input_tokens": None if is_na else usage_sum.get("input_tokens"),
+                    "output_tokens": None if is_na else usage_sum.get("output_tokens"),
+                    "total_tokens": None if is_na else usage_sum.get("total_tokens"),
+                    "tokens_na": is_na,
+                    "duration_ms": wall_ms,
+                    "drafts": drafts_out,
+                }
+            )
+        except Exception as exc:
+            wall_ms = int(round((time.perf_counter() - t0) * 1000))
+            logger.warning("Bandingkan model '%s' gagal: %s", clean_model, exc)
+            results.append(
+                {
+                    "model": clean_model,
+                    "requested_model": clean_model,
+                    "provider": "mock" if clean_model == "mock" else ("gemini" if clean_model.startswith("gemini") else "anthropic"),
+                    "status": "error",
+                    "error": str(exc),
+                    "jumlah_soal": 0,
+                    "struktur_lolos": False,
+                    "struktur_pesan": "Gagal dijalankan",
+                    "komposisi_aktual": {},
+                    "input_tokens": None,
+                    "output_tokens": None,
+                    "total_tokens": None,
+                    "tokens_na": False,
+                    "duration_ms": wall_ms,
+                    "drafts": [],
+                }
+            )
+
+    return {
+        "target_komposisi": target_comp,
+        "results": results,
+    }

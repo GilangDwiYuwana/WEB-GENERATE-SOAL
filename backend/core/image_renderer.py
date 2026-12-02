@@ -209,11 +209,19 @@ def recolor_twemoji_svg(svg_bytes: bytes) -> bytes:
 
 
 def outline_twemoji_svg_natural(svg_bytes: bytes) -> bytes:
-    """Pertahankan warna asli objek Twemoji + tambahkan garis tepi tipis #6B2226 agar rapi di latar krem."""
+    """Pertahankan warna asli objek Twemoji + tambahkan garis tepi tipis #6B2226 untuk ikon 36x36.
+
+    Untuk SVG kartun animasi 2D (viewBox 512x512) yang sudah memiliki outline kartun tegas,
+    pertahankan SVG aslinya tanpa menimpa stroke-width.
+    """
     ET.register_namespace("", "http://www.w3.org/2000/svg")
     root = ET.fromstring(svg_bytes)
 
-    if root.get("viewBox") == "0 0 36 36":
+    vb = (root.get("viewBox") or "").strip()
+    if vb and vb != "0 0 36 36":
+        return ET.tostring(root, encoding="utf-8", xml_declaration=False)
+
+    if vb == "0 0 36 36":
         root.set("viewBox", "-0.6 -0.6 37.2 37.2")
 
     ns_prefix = ""

@@ -743,7 +743,7 @@ def test_icon_custom_prompt_svg_and_50_random_non_duplicate_batch(client, auth_h
     assert suggestion["kode_hex"].startswith("ai_")
     assert suggestion["kata_utama"] == "ketupat"
     assert "<svg" in suggestion["svg_content"].lower()
-    assert 'viewBox="0 0 36 36"' in suggestion["svg_content"]
+    assert 'viewBox="0 0 512 512"' in suggestion["svg_content"]
 
     # 2. Generate 50 gambar random baru sekaligus dan pastikan semua belum ada di katalog
     before_icons = client.get("/api/icons", headers=auth_headers).get_json()["icons"]
@@ -769,6 +769,109 @@ def test_icon_custom_prompt_svg_and_50_random_non_duplicate_batch(client, auth_h
     assert dup_check_resp.status_code == 201
     dup_names = set(dup_check_resp.get_json()["created"])
     assert dup_names.isdisjoint(set(rand_data["created"]))
+
+
+def test_usage_endpoint_compare_models_and_cartoon_svg_sanitization(app, client, auth_headers):
+    from backend.services.llm.base import _sanitize_svg_vector
+    from backend.services.usage_service import record_llm_usage_summary
+
+    # 1. Cek GET /api/usage awal
+    u0 = client.get("/api/usage", headers=auth_headers)
+    assert u0.status_code == 200
+    u0_data = u0.get_json()
+    assert u0_data["token_budget"] == 1000000
+    assert u0_data["total_terpakai"] == 0
+
+    # 2. Simulasikan catatan pemakaian Gemini ke tabel llm_usage -> sisa_token berkurang
+    with app.app_context():
+        record_llm_usage_summary(
+            {
+                "provider": "gemini",
+                "model": "gemini-3.1-flash-lite",
+                "input_tokens": 300,
+                "output_tokens": 150,
+                "total_tokens": 450,
+                "duration_ms": 820,
+            }
+        )
+    u1 = client.get("/api/usage", headers=auth_headers).get_json()
+    assert u1["total_terpakai"] == 450
+    assert u1["sisa_token"] == 1000000 - 450
+    assert u1["last_call"]["total_tokens"] == 450
+    assert u1["last_call"]["duration_ms"] == 820
+
+    # 3. Generate biasa menyertakan token_usage (Mock -> tokens_na=True, tidak menambah total_terpakai)
+    pkg_id = client.get("/api/packages", headers=auth_headers).get_json()["packages"][0]["id"]
+    gen_resp = client.post(
+        "/api/generate",
+        headers=auth_headers,
+        json={"paket_id": pkg_id, "tema": "Uji Usage", "jumlah": 3, "bahasa": "id"},
+    )
+    assert gen_resp.status_code == 201
+    gen_data = gen_resp.get_json()
+    assert "token_usage" in gen_data
+    assert gen_data["token_usage"]["total_terpakai"] == 450
+    assert gen_data["token_usage"]["last_call"]["tokens_na"] is True
+
+    # 4. Bandingkan Model: 1 model error (tanpa API key) tidak menghentikan model mock
+    cmp_resp = client.post(
+        "/api/generate/compare",
+        headers=auth_headers,
+        json={
+            "models": ["claude-sonnet-4-20250514", "mock"],
+            "paket_id": pkg_id,
+            "tema": "Uji Banding",
+            "jumlah": 20,
+            "jumlah_bab": 2,
+            "bahasa": "id",
+        },
+    )
+    assert cmp_resp.status_code == 200
+    cmp_data = cmp_resp.get_json()
+    assert len(cmp_data["results"]) == 2
+    err_res = cmp_data["results"][0]
+    ok_res = cmp_data["results"][1]
+    assert err_res["status"] == "error"
+    assert err_res["error"]
+    assert ok_res["status"] == "sukses"
+    assert ok_res["jumlah_soal"] == 20
+    assert ok_res["struktur_lolos"] is True
+
+    # 5. Tugas C: kartun animasi 2D viewBox 512x512 & sanitasi SVG ketat
+    ketupat_resp = client.post(
+        "/api/icons/generate",
+        headers=auth_headers,
+        json={
+            "query": "ketupat",
+            "arahan": "hijau cerah pita kuning senyum ramah anak",
+            "mode": "ai_svg",
+        },
+    )
+    assert ketupat_resp.status_code == 200
+    ketupat_svg = ketupat_resp.get_json()["suggestion"]["svg_content"]
+    assert 'viewBox="0 0 512 512"' in ketupat_svg
+    assert "<linearGradient" in ketupat_svg
+
+    dirty = (
+        '<svg viewBox="0 0 512 512" onload="alert(1)">'
+        "<script>alert(1)</script>"
+        "<foreignObject><div>x</div></foreignObject>"
+        '<image href="https://evil.test/x.png"/>'
+        '<a xlink:href="https://evil.test"><circle cx="10" cy="10" r="5" onclick="x()"/></a>'
+        '<defs><linearGradient id="g1"><stop offset="0%" stop-color="#fff"/></linearGradient></defs>'
+        '<path d="M10 10 L50 50" fill="url(#g1)" stroke="#000" stroke-width="4"/>'
+        "</svg>"
+    )
+    cleaned = _sanitize_svg_vector(dirty, default_viewbox="0 0 512 512")
+    assert "<script" not in cleaned.lower()
+    assert "foreignobject" not in cleaned.lower()
+    assert "<image" not in cleaned.lower()
+    assert "onload" not in cleaned.lower()
+    assert "onclick" not in cleaned.lower()
+    assert "evil.test" not in cleaned.lower()
+    assert "<linearGradient" in cleaned
+    assert "<path" in cleaned
+
 
 
 

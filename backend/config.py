@@ -54,12 +54,21 @@ class Config:
     ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
     ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-20250514").strip()
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-    GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite").strip()
-    GEMINI_FALLBACK_MODELS = [
+    GEMINI_MODEL = os.getenv("GEMINI_MODEL", "auto").strip() or "auto"
+    _DEFAULT_GEMINI_FALLBACK = (
+        "gemini-3.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-2.5-flash,gemini-2.5-flash-lite"
+    )
+    GEMINI_MODEL_FALLBACK = [
         m.strip()
-        for m in os.getenv("GEMINI_FALLBACK_MODELS", "").split(",")
+        for m in (
+            os.getenv("GEMINI_MODEL_FALLBACK")
+            or os.getenv("GEMINI_FALLBACK_MODELS")
+            or _DEFAULT_GEMINI_FALLBACK
+        ).split(",")
         if m.strip()
     ]
+    GEMINI_FALLBACK_MODELS = GEMINI_MODEL_FALLBACK
+    GEMINI_COOLDOWN_MINUTES = max(1, int(os.getenv("GEMINI_COOLDOWN_MINUTES", "60")))
 
     ADMIN_CLIENT = os.getenv("ADMIN_CLIENT", "file").strip().lower()
     FILE_ADMIN_DATA_DIR = os.getenv(
@@ -80,11 +89,12 @@ class Config:
         str(PROJECT_ROOT / "assets" / "fonts" / "Poppins-Bold.ttf"),
     )
 
-    # Batas laju (rate limiting) endpoint /api/generate
+    # Batas laju (rate limiting) & anggaran token harian
     GENERATE_RATE_LIMIT_MAX = int(os.getenv("GENERATE_RATE_LIMIT_MAX", "10"))
     GENERATE_RATE_LIMIT_WINDOW_SECONDS = int(
         os.getenv("GENERATE_RATE_LIMIT_WINDOW_SECONDS", "60")
     )
+    TOKEN_BUDGET = max(1, int(os.getenv("TOKEN_BUDGET", "1000000")))
 
     # Logging
     LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()

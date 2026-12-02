@@ -133,11 +133,17 @@ class MockLLMProvider(LLMProvider):
             "deskripsi_visual": deskripsi,
         }
 
+    def _complete_text(
+        self, system_prompt: str, user_prompt: str, context: dict[str, Any]
+    ) -> str:
+        return self._complete_json(system_prompt, user_prompt, context)
+
     def _complete_json(
         self, system_prompt: str, user_prompt: str, context: dict[str, Any]
     ) -> str:
         est_in = max(1, len((system_prompt + user_prompt).split()))
         task = context.get("task")
+        self._tokens_na = True
 
         if task == "propose_answers":
             jumlah = int(context.get("jumlah", 10))
@@ -274,46 +280,70 @@ class MockLLMProvider(LLMProvider):
 
         if task == "generate_ai_icon_asset":
             q = str(context.get("query", "objek")).strip().lower()
-            first_word = "".join(ch for ch in (q.split()[0] if q.split() else "objek") if ch.isalnum()) or "objek"
-            clean_slug = "".join(ch for ch in q.replace(" ", "_") if ch.isalnum() or ch == "_").strip("_")[:24] or first_word
             if "ketupat" in q:
                 svg = (
-                    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">'
-                    '<path fill="#5C913B" d="M18 3L31 16 18 29 5 16z"/>'
-                    '<path fill="#77B255" d="M18 5L29 16 18 27 7 16z"/>'
-                    '<path fill="#FFCC4D" d="M13 11l10 10-2 2-10-10zm10 0L13 21l-2-2 10-10z"/>'
-                    '<path fill="#C6E5B3" opacity="0.45" d="M18 5l5.5 5.5-5.5 5.5-5.5-5.5z"/>'
-                    '<path fill="#5C913B" d="M16 28h1.5v6H16zm2.5 0H20v6h-1.5z"/>'
+                    '<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">'
+                    "<defs>"
+                    '<linearGradient id="kpGrad1" x1="0%" y1="0%" x2="100%" y2="100%">'
+                    '<stop offset="0%" stop-color="#8CE05A"/><stop offset="100%" stop-color="#489828"/>'
+                    "</linearGradient>"
+                    '<linearGradient id="kpGrad2" x1="0%" y1="0%" x2="0%" y2="100%">'
+                    '<stop offset="0%" stop-color="#FFE46B"/><stop offset="100%" stop-color="#F29F1D"/>'
+                    "</linearGradient>"
+                    '<linearGradient id="kpShade" x1="0%" y1="0%" x2="100%" y2="100%">'
+                    '<stop offset="0%" stop-color="#6AC43E"/><stop offset="100%" stop-color="#387D1D"/>'
+                    "</linearGradient>"
+                    "</defs>"
+                    '<ellipse cx="256" cy="456" rx="118" ry="20" fill="#1F3B15" opacity="0.18"/>'
+                    '<path d="M236 58 C236 32 276 32 276 58" fill="none" stroke="#2D5A1B" stroke-width="4" stroke-linecap="round"/>'
+                    '<path d="M228 386 Q216 430 198 446" fill="none" stroke="#2D5A1B" stroke-width="4" stroke-linecap="round"/>'
+                    '<path d="M284 386 Q296 430 314 446" fill="none" stroke="#2D5A1B" stroke-width="4" stroke-linecap="round"/>'
+                    '<path d="M256 64 L416 224 Q428 236 416 248 L256 408 Q244 420 232 408 L96 248 Q84 236 96 224 L256 64 Z" fill="url(#kpGrad1)" stroke="#234D14" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>'
+                    '<polygon points="256,88 320,152 256,216 192,152" fill="url(#kpGrad2)" stroke="#234D14" stroke-width="4" stroke-linejoin="round"/>'
+                    '<polygon points="192,152 256,216 192,280 128,216" fill="url(#kpShade)" stroke="#234D14" stroke-width="4" stroke-linejoin="round"/>'
+                    '<polygon points="320,152 384,216 320,280 256,216" fill="url(#kpShade)" stroke="#234D14" stroke-width="4" stroke-linejoin="round"/>'
+                    '<polygon points="256,216 320,280 256,344 192,280" fill="url(#kpGrad2)" stroke="#234D14" stroke-width="4" stroke-linejoin="round"/>'
+                    '<polygon points="256,112 292,148 256,184 220,148" fill="#FFF3A8" opacity="0.45"/>'
+                    '<ellipse cx="222" cy="144" rx="22" ry="11" transform="rotate(-35 222 144)" fill="#FFFFFF" opacity="0.45"/>'
+                    '<circle cx="228" cy="236" r="10" fill="#234D14"/>'
+                    '<circle cx="284" cy="236" r="10" fill="#234D14"/>'
+                    '<circle cx="225" cy="233" r="3.5" fill="#FFFFFF"/>'
+                    '<circle cx="281" cy="233" r="3.5" fill="#FFFFFF"/>'
+                    '<path d="M240 256 Q256 272 272 256" fill="none" stroke="#234D14" stroke-width="4" stroke-linecap="round"/>'
+                    '<ellipse cx="212" cy="252" rx="12" ry="7" fill="#FF7B89" opacity="0.6"/>'
+                    '<ellipse cx="300" cy="252" rx="12" ry="7" fill="#FF7B89" opacity="0.6"/>'
                     "</svg>"
                 )
             else:
                 svg = (
-                    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">'
-                    '<circle cx="18" cy="18" r="14" fill="#E1E8ED"/>'
-                    '<circle cx="18" cy="18" r="12" fill="#F4900C"/>'
-                    '<ellipse cx="18" cy="19" rx="9.5" ry="8.5" fill="#FFAC33"/>'
-                    '<ellipse cx="15" cy="14" rx="4" ry="2.5" fill="#FFD983" opacity="0.55"/>'
-                    '<path d="M18 8l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z" fill="#DD2E44"/>'
-                    '<path d="M18 10.5l1.6 3.3 3.6.5-2.6 2.5.6 3.6-3.2-1.7-3.2 1.7.6-3.6-2.6-2.5 3.6-.5z" fill="#FFE8B6"/>'
+                    '<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">'
+                    "<defs>"
+                    '<linearGradient id="objBody" x1="0%" y1="0%" x2="100%" y2="100%">'
+                    '<stop offset="0%" stop-color="#FFD452"/><stop offset="100%" stop-color="#F27D16"/>'
+                    "</linearGradient>"
+                    '<linearGradient id="objAccent" x1="0%" y1="0%" x2="0%" y2="100%">'
+                    '<stop offset="0%" stop-color="#FF6B7F"/><stop offset="100%" stop-color="#D92B4B"/>'
+                    "</linearGradient>"
+                    "</defs>"
+                    '<ellipse cx="256" cy="452" rx="130" ry="22" fill="#2B1B12" opacity="0.16"/>'
+                    '<rect x="96" y="96" width="320" height="320" rx="88" fill="url(#objBody)" stroke="#7A3408" stroke-width="4" stroke-linejoin="round"/>'
+                    '<circle cx="256" cy="256" r="118" fill="#FFF3C4" stroke="#7A3408" stroke-width="4"/>'
+                    '<circle cx="256" cy="256" r="92" fill="url(#objAccent)" stroke="#7A3408" stroke-width="4"/>'
+                    '<path d="M256 176 L280 226 L334 234 L295 272 L304 326 L256 300 L208 326 L217 272 L178 234 L232 226 Z" fill="#FFE873" stroke="#7A3408" stroke-width="4" stroke-linejoin="round"/>'
+                    '<ellipse cx="176" cy="148" rx="44" ry="20" transform="rotate(-25 176 148)" fill="#FFFFFF" opacity="0.45"/>'
+                    '<ellipse cx="212" cy="204" rx="22" ry="10" transform="rotate(-30 212 204)" fill="#FFFFFF" opacity="0.35"/>'
+                    '<circle cx="152" cy="164" r="10" fill="#FFFFFF" opacity="0.5"/>'
+                    '<circle cx="364" cy="348" r="14" fill="#FFFFFF" opacity="0.25"/>'
+                    '<circle cx="232" cy="254" r="8" fill="#542206"/>'
+                    '<circle cx="280" cy="254" r="8" fill="#542206"/>'
+                    '<circle cx="230" cy="251" r="3" fill="#FFFFFF"/>'
+                    '<circle cx="278" cy="251" r="3" fill="#FFFFFF"/>'
+                    '<path d="M242 272 Q256 286 270 272" fill="none" stroke="#542206" stroke-width="4" stroke-linecap="round"/>'
+                    '<path d="M132 372 Q256 410 380 372" fill="none" stroke="#C9590C" stroke-width="4" stroke-linecap="round" opacity="0.55"/>'
                     "</svg>"
                 )
-            out = json.dumps(
-                {
-                    "kode_hex": f"ai_{clean_slug}",
-                    "nama_id": first_word,
-                    "kata_utama": first_word,
-                    "nama_en": first_word,
-                    "ambigu": False,
-                    "sinonim": [],
-                    "deskripsi_netral": "ilustrasi objek berlapis warna cerah harmonis dengan detail bayangan dan kilau rapi",
-                    "deskripsi_netral_en": "a layered brightly colored vector illustration with clean shading and highlights",
-                    "tag": ["ai-asset", "custom"],
-                    "svg_content": svg,
-                },
-                ensure_ascii=False,
-            )
-            self._record_usage(est_in, max(1, len(out.split())))
-            return out
+            self._record_usage(est_in, max(1, len(svg.split())), duration_ms=12, tokens_na=True)
+            return svg
 
         if task in ("suggest_icon_batch", "generate_ai_icon_asset_batch"):
             q = str(context.get("query", "")).strip()

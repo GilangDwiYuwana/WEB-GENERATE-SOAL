@@ -196,7 +196,7 @@ def regenerate_draft(draft_id: int):
     catatan_tambahan = str(data.get("catatan", "") or "")
 
     try:
-        llm = get_llm_provider(current_app.config)
+        llm = get_llm_provider(current_app.config, runtime_settings=get_runtime_settings())
         updated, summary = regenerate_single_draft(
             draft, llm=llm, catatan_tambahan=catatan_tambahan
         )

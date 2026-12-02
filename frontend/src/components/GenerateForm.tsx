@@ -9,6 +9,7 @@ import {
   Clock,
   Cpu,
   Gamepad2,
+  GitCompare,
   Layers,
   Loader2,
   Palette,
@@ -27,6 +28,7 @@ import {
   getProgramGameLabel,
 } from "@/lib/generation-options";
 import type {
+  ComparisonModelOption,
   GayaKomposisiMode,
   PackageItem,
   ProgramGameMode,
@@ -54,7 +56,15 @@ interface GenerateFormProps {
   runtimeSettings?: RuntimeSettings | null;
   onUpdateRuntimeSettings?: (patch: Partial<RuntimeSettings>) => Promise<void>;
   onSubmit: (values: GenerateFormValues) => Promise<void>;
+  onCompare?: (values: GenerateFormValues & { models: string[] }) => Promise<void>;
 }
+
+const DEFAULT_COMPARE_MODELS: ComparisonModelOption[] = [
+  { id: "gemini-3.1-flash-lite", provider: "gemini", label: "Gemini 3.1 Flash Lite", configured: true },
+  { id: "gemini-2.5-flash", provider: "gemini", label: "Gemini 2.5 Flash", configured: true },
+  { id: "claude-sonnet-4-20250514", provider: "anthropic", label: "Claude Sonnet 4", configured: false },
+  { id: "mock", provider: "mock", label: "Mock (Offline Deterministik)", configured: true },
+];
 
 type DifficultyMode =
   | "paket"
@@ -127,10 +137,12 @@ const AI_PROMPT_TEMPLATES: Array<{ label: string; text: string }> = [
 ];
 
 const GEMINI_FALLBACK_MODEL_OPTIONS = [
-  "gemini-3.1-flash-lite",
-  "gemini-2.5-flash-lite",
-  "gemini-2.5-flash",
+  "auto",
+  "gemini-3.5-flash",
   "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
 ];
 
 const PROGRAM_ICON_META: Record<
@@ -163,7 +175,13 @@ export function GenerateForm({
   runtimeSettings = null,
   onUpdateRuntimeSettings,
   onSubmit,
+  onCompare,
 }: GenerateFormProps) {
+  const [compareMode, setCompareMode] = useState(false);
+  const [selectedCompareModels, setSelectedCompareModels] = useState<string[]>([
+    "gemini-3.1-flash-lite",
+    "mock",
+  ]);
   const [filterBahasa, setFilterBahasa] = useState<string>("semua");
   const [selectedPkgId, setSelectedPkgId] = useState<number>(
     packages[0]?.id ?? 0
@@ -395,7 +413,7 @@ export function GenerateForm({
       return;
     }
 
-    await onSubmit({
+    const basePayload: GenerateFormValues = {
       paket_id: selectedPkg.id,
       tema: tema.trim() || selectedPkg.nama,
       nama_volume: namaVolume.trim() || selectedPkg.next_volume || "Vol. 1",
@@ -407,7 +425,29 @@ export function GenerateForm({
       gaya_warna_ikon: gayaWarnaIkon,
       program_game: programGame,
       gaya_komposisi: gayaKomposisi,
-    });
+    };
+
+    if (compareMode && onCompare) {
+      if (selectedCompareModels.length < 2) {
+        setValidationError("Pilih minimal 2 model untuk dibandingkan.");
+        return;
+      }
+      await onCompare({
+        ...basePayload,
+        models: selectedCompareModels,
+      });
+      return;
+    }
+
+    await onSubmit(basePayload);
+  }
+
+  function handleToggleCompareModel(modelId: string) {
+    setSelectedCompareModels((prev) =>
+      prev.includes(modelId)
+        ? prev.filter((m) => m !== modelId)
+        : [...prev, modelId]
+    );
   }
 
   const combinedError = validationError || error;
@@ -419,8 +459,10 @@ export function GenerateForm({
     llmProviderName === "gemini"
       ? runtimeSettings?.gemini_model ||
         runtimeSettings?.llm_model ||
-        "gemini-3.1-flash-lite"
+        "auto"
       : runtimeSettings?.llm_model || llmProviderName;
+  const activeModelLabel =
+    activeModelName === "auto" ? "Auto (Fallback)" : activeModelName;
   const geminiModels =
     runtimeSettings?.gemini_available_models || GEMINI_FALLBACK_MODEL_OPTIONS;
   const rateLimitEnabled =
@@ -469,7 +511,7 @@ export function GenerateForm({
                 Model AI Aktif:{" "}
                 <span className="uppercase">{llmProviderName}</span>{" "}
                 <span className="font-mono text-brand-green-dark">
-                  ({activeModelName})
+                  ({activeModelLabel})
                 </span>
               </span>
             </div>
@@ -522,10 +564,84 @@ export function GenerateForm({
               >
                 {geminiModels.map((m) => (
                   <option key={m} value={m}>
-                    {m}
+                    {m === "auto" ? "Auto (Fallback)" : m}
                   </option>
                 ))}
               </select>
+            </div>
+          )}
+
+          {onCompare && (
+            <div className="pt-2 border-t border-[#DCE6CF] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-bold text-brand-ink">
+                  <GitCompare className="h-3.5 w-3.5 text-brand-green" aria-hidden="true" />
+                  <span>Mode Eksekusi:</span>
+                </span>
+                <div className="flex items-center gap-1.5" role="group" aria-label="Mode generate atau bandingkan model">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => setCompareMode(false)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-bold border transition-colors ${
+                      !compareMode
+                        ? "bg-brand-navy text-white border-brand-navy"
+                        : "bg-white text-brand-ink border-slate-300 hover:bg-slate-50"
+                    }`}
+                  >
+                    Generate Tunggal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => setCompareMode(true)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-bold border transition-colors ${
+                      compareMode
+                        ? "bg-brand-green text-white border-brand-green"
+                        : "bg-white text-brand-ink border-slate-300 hover:bg-slate-50"
+                    }`}
+                  >
+                    Bandingkan Model (2+)
+                  </button>
+                </div>
+              </div>
+
+              {compareMode && (
+                <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+                  <p className="text-[11px] font-semibold text-studio-muted">
+                    Pilih 2 atau lebih model untuk dijalankan dengan input soal yang sama (dipilih: {selectedCompareModels.length}):
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {(runtimeSettings?.comparison_models || DEFAULT_COMPARE_MODELS).map((opt) => {
+                      const checked = selectedCompareModels.includes(opt.id);
+                      return (
+                        <label
+                          key={opt.id}
+                          className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs cursor-pointer transition-colors ${
+                            checked
+                              ? "border-brand-green bg-brand-green-light/40 font-bold text-brand-ink"
+                              : "border-slate-200 bg-slate-50/50 text-slate-700"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={submitting}
+                              onChange={() => handleToggleCompareModel(opt.id)}
+                              className="rounded border-slate-300"
+                            />
+                            <span className="truncate">{opt.label}</span>
+                          </span>
+                          <span className="text-[10px] uppercase text-studio-muted shrink-0">
+                            {opt.configured ? opt.provider : `${opt.provider} (no key)`}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -1156,6 +1272,13 @@ export function GenerateForm({
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                 <span>
                   Memproses ({formatElapsed(elapsedSec)})...
+                </span>
+              </>
+            ) : compareMode ? (
+              <>
+                <GitCompare className="h-4 w-4 text-studio-lime" aria-hidden="true" />
+                <span>
+                  Bandingkan {selectedCompareModels.length} Model ({jumlah} Soal)
                 </span>
               </>
             ) : (

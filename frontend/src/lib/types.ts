@@ -161,6 +161,88 @@ export interface DifficultyWeights {
   extra_words_gt3: number;
 }
 
+export interface ComparisonModelOption {
+  id: string;
+  provider: string;
+  label: string;
+  configured: boolean;
+}
+
+export interface TokenUsageLastCall {
+  id: number;
+  provider: string;
+  model: string;
+  fallback_from?: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+  tokens_na: boolean;
+  duration_ms: number;
+  remaining_tokens_provider: number | null;
+  created_at: string | null;
+}
+
+export interface GeminiFallbackStatusItem {
+  model: string;
+  status: "aktif" | "cooldown" | string;
+  cooldown_until: string | null;
+}
+
+export interface RateLimitSnapshot {
+  enabled: boolean;
+  max_requests: number;
+  window_seconds: number;
+  remaining_requests: number | null;
+  retry_after_seconds: number;
+}
+
+export interface TokenUsageSnapshot {
+  provider: string;
+  model: string;
+  gemini_model_setting?: string;
+  gemini_fallback_order?: string[];
+  fallback_status?: GeminiFallbackStatusItem[];
+  token_budget: number;
+  periode: string;
+  total_terpakai: number;
+  sisa_token: number;
+  sisa_token_budget: number;
+  sisa_token_provider: number | null;
+  sisa_token_sumber: "provider" | "budget" | string;
+  last_call: TokenUsageLastCall | null;
+  rate_limit: RateLimitSnapshot;
+}
+
+export interface CompareModelDraft {
+  bab: number;
+  urutan: number;
+  jawaban_utama: string;
+  kesulitan: string;
+  kesulitan_skor: number;
+  petunjuk: string;
+  penjelasan: string;
+  rebus: RebusItem[];
+  validasi_status: string;
+}
+
+export interface CompareModelResult {
+  model: string;
+  requested_model: string;
+  provider: string;
+  status: "sukses" | "error" | string;
+  error: string | null;
+  jumlah_soal: number;
+  struktur_lolos: boolean;
+  struktur_pesan: string;
+  komposisi_aktual: Record<string, number>;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+  tokens_na: boolean;
+  duration_ms: number;
+  drafts: CompareModelDraft[];
+}
+
 export interface RuntimeSettings {
   bobot_skor: DifficultyWeights;
   warna_pastel: string[];
@@ -169,11 +251,14 @@ export interface RuntimeSettings {
   kesulitan_diizinkan: string[];
   gemini_model?: string;
   gemini_available_models?: string[];
+  gemini_fallback_order?: string[];
   llm_provider?: string;
   llm_model?: string;
   rate_limit_enabled?: boolean;
   rate_limit_max?: number;
   rate_limit_window_seconds?: number;
+  token_budget?: number;
+  comparison_models?: ComparisonModelOption[];
 }
 
 export interface ExistingQuestionItem {

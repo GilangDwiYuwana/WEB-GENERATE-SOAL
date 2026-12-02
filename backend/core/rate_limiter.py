@@ -41,6 +41,27 @@ class SlidingWindowRateLimiter:
             remaining = max(0, max_requests - len(dq))
             return True, remaining, 0
 
+    def peek(self, key: str, max_requests: int, window_seconds: int) -> tuple[int, int]:
+        """Baca sisa kuota request saat ini tanpa menambah hitungan pemakaian."""
+        if max_requests <= 0 or window_seconds <= 0:
+            return max_requests, 0
+
+        now = time.monotonic()
+        cutoff = now - window_seconds
+        with self._lock:
+            dq = self._buckets.get(key)
+            if not dq:
+                return max_requests, 0
+            while dq and dq[0] <= cutoff:
+                dq.popleft()
+            remaining = max(0, max_requests - len(dq))
+            retry_after = (
+                max(1, int(round(window_seconds - (now - dq[0]))))
+                if remaining == 0 and dq
+                else 0
+            )
+            return remaining, retry_after
+
     def reset(self) -> None:
         with self._lock:
             self._buckets.clear()

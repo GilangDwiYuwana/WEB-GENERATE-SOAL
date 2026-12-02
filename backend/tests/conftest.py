@@ -8,11 +8,13 @@ from backend.app import create_app
 from backend.config import TestConfig
 from backend.core.rate_limiter import generate_rate_limiter
 from backend.seeds.seed_db import seed_all
+from backend.services.llm.gemini_client import gemini_cooldown_manager
 
 
 @pytest.fixture()
 def app(tmp_path):
     generate_rate_limiter.reset()
+    gemini_cooldown_manager.reset()
 
     class LocalTestConfig(TestConfig):
         FILE_ADMIN_DATA_DIR = str(tmp_path / "admin_files")
@@ -22,6 +24,7 @@ def app(tmp_path):
     seed_all(application)
     yield application
     generate_rate_limiter.reset()
+    gemini_cooldown_manager.reset()
 
 
 @pytest.fixture()

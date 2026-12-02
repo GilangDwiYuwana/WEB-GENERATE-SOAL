@@ -7,6 +7,7 @@ from backend.routes.icons import icons_bp
 from backend.routes.jobs import jobs_bp
 from backend.routes.packages import packages_bp
 from backend.routes.settings import settings_bp
+from backend.routes.usage import usage_bp
 
 ALL_BLUEPRINTS = [
     auth_bp,
@@ -16,4 +17,5 @@ ALL_BLUEPRINTS = [
     icons_bp,
     existing_bp,
     settings_bp,
+    usage_bp,
 ]

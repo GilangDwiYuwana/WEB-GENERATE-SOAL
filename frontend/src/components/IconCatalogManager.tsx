@@ -53,6 +53,7 @@ export function IconCatalogManager({
   const [svgContent, setSvgContent] = useState("");
   const [svgFileName, setSvgFileName] = useState("");
   const [genQuery, setGenQuery] = useState("");
+  const [genArahan, setGenArahan] = useState("");
   const [genMode, setGenMode] = useState<"twemoji" | "ai_svg">("ai_svg");
   const [batchQuery, setBatchQuery] = useState("");
   const [batchCount, setBatchCount] = useState(50);
@@ -102,6 +103,7 @@ export function IconCatalogManager({
     setSvgContent("");
     setSvgFileName("");
     setGenQuery("");
+    setGenArahan("");
   }
 
   async function handleGenerateIcon() {
@@ -111,7 +113,11 @@ export function IconCatalogManager({
     }
     setGeneratingIcon(true);
     try {
-      const res = await generateIconSuggestion(genQuery.trim(), genMode);
+      const res = await generateIconSuggestion(
+        genQuery.trim(),
+        genMode,
+        genArahan.trim()
+      );
       const s = res.suggestion;
       setForm({
         kode_hex: s.kode_hex || "",
@@ -365,7 +371,7 @@ export function IconCatalogManager({
                     className="block text-xs font-semibold text-brand-ink mb-1"
                   >
                     {genMode === "ai_svg"
-                      ? "Input Custom Gambar AI — Tulis bebas gambar apa & detail warnanya"
+                      ? "Objek Kartun Animasi 2D (SVG viewBox 512×512)"
                       : "Generate Otomatis dari Nama Benda (AI + Twemoji)"}
                   </label>
                   <input
@@ -376,11 +382,22 @@ export function IconCatalogManager({
                     disabled={generatingIcon || saving}
                     placeholder={
                       genMode === "ai_svg"
-                        ? "Contoh custom: ketupat hijau anyaman rapi dengan pita kuning, kompor gas biru api oranye..."
+                        ? "Contoh objek: ketupat, angklung, kompor, kucing..."
                         : "Contoh: pizza, penguin, stroberi, kaktus, gitar..."
                     }
                     className="w-full rounded-lg border border-slate-300 bg-studio-input px-3 py-2 text-sm"
                   />
+                  {genMode === "ai_svg" && (
+                    <input
+                      id="generate-icon-arahan"
+                      type="text"
+                      value={genArahan}
+                      onChange={(e) => setGenArahan(e.target.value)}
+                      disabled={generatingIcon || saving}
+                      placeholder="Arahan detail kartun (opsional): mis. anyaman hijau kuning dengan pita berkibar dan senyum ramah..."
+                      className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                    />
+                  )}
                 </div>
                 <button
                   type="button"

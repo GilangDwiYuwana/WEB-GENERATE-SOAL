@@ -361,7 +361,7 @@ export default function SettingsPage() {
                       </label>
                       <select
                         id="settings-gemini-model"
-                        value={settings.gemini_model || "gemini-3.1-flash-lite"}
+                        value={settings.gemini_model || "auto"}
                         onChange={(e) =>
                           setSettings({
                             ...settings,
@@ -372,14 +372,16 @@ export default function SettingsPage() {
                       >
                         {(
                           settings.gemini_available_models || [
-                            "gemini-3.1-flash-lite",
-                            "gemini-2.5-flash-lite",
-                            "gemini-2.5-flash",
+                            "auto",
+                            "gemini-3.5-flash",
                             "gemini-3.5-flash-lite",
+                            "gemini-3.1-flash-lite",
+                            "gemini-2.5-flash",
+                            "gemini-2.5-flash-lite",
                           ]
                         ).map((m) => (
                           <option key={m} value={m}>
-                            {m}
+                            {m === "auto" ? "Auto (Fallback)" : m}
                           </option>
                         ))}
                       </select>

@@ -253,6 +253,30 @@ describe("GenerateForm (Layar 1 Atur Ketentuan)", () => {
     );
   });
 
+  it("mendukung mode Bandingkan Model (2+ model)", () => {
+    const onCompare = vi.fn().mockResolvedValue(undefined);
+    render(
+      <GenerateForm
+        packages={SAMPLE_PACKAGES}
+        submitting={false}
+        error={null}
+        onSubmit={vi.fn().mockResolvedValue(undefined)}
+        onCompare={onCompare}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Bandingkan Model/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Bandingkan 2 Model/i }));
+
+    expect(onCompare).toHaveBeenCalledWith(
+      expect.objectContaining({
+        models: ["gemini-3.1-flash-lite", "mock"],
+        jumlah: 20,
+        jumlah_bab: 2,
+      })
+    );
+  });
+
   it("otomatis lanjut nomor volume sesuai paket terpilih & menampilkan timer saat submitting", () => {
     const { rerender } = render(
       <GenerateForm
@@ -280,5 +304,43 @@ describe("GenerateForm (Layar 1 Atur Ketentuan)", () => {
       />
     );
     expect(screen.getByText(/Waktu berjalan:/i)).toBeInTheDocument();
+  });
+
+  it("menampilkan opsi default Auto (Fallback) pada dropdown Pilihan Model Gemini", () => {
+    render(
+      <GenerateForm
+        packages={SAMPLE_PACKAGES}
+        submitting={false}
+        error={null}
+        runtimeSettings={{
+          bobot_skor: {
+            per_extra_cell: 3,
+            per_crossed_char: 1,
+            per_added_char: 1,
+            per_ambiguous_icon: 2,
+            extra_words_gt3: 2,
+          },
+          warna_pastel: ["#FDE5C9"],
+          mode_netral: true,
+          kesulitan_diizinkan: ["Mudah", "Sedang", "Sulit"],
+          llm_provider: "gemini",
+          gemini_model: "auto",
+          gemini_available_models: [
+            "auto",
+            "gemini-3.5-flash",
+            "gemini-3.5-flash-lite",
+          ],
+          rate_limit_enabled: true,
+          rate_limit_max: 10,
+          rate_limit_window_seconds: 60,
+        }}
+        onUpdateRuntimeSettings={vi.fn().mockResolvedValue(undefined)}
+        onSubmit={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+
+    const select = screen.getByLabelText("Pilihan Model Gemini:") as HTMLSelectElement;
+    expect(select.value).toBe("auto");
+    expect(select.options[0].textContent).toBe("Auto (Fallback)");
   });
 });

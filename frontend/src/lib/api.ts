@@ -1,4 +1,5 @@
 import type {
+  CompareModelResult,
   DraftItem,
   ExistingQuestionItem,
   GenerationJob,
@@ -7,6 +8,7 @@ import type {
   PackageItem,
   RebusItem,
   RuntimeSettings,
+  TokenUsageSnapshot,
   User,
 } from "./types";
 
@@ -82,7 +84,11 @@ export function fetchPackages() {
   return requestJson<{ packages: PackageItem[] }>("/api/backend/packages");
 }
 
-// --- Generate & Jobs ---
+// --- Generate, Usage & Compare ---
+export function fetchUsage() {
+  return requestJson<TokenUsageSnapshot>("/api/backend/usage");
+}
+
 export function createGenerationJob(payload: {
   paket_id: number;
   tema?: string;
@@ -96,13 +102,38 @@ export function createGenerationJob(payload: {
   program_game?: string;
   gaya_komposisi?: string;
 }) {
-  return requestJson<{ job: GenerationJob; ringkasan: JobSummary }>(
-    "/api/backend/generate",
-    {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }
-  );
+  return requestJson<{
+    job: GenerationJob;
+    ringkasan: JobSummary;
+    token_usage?: TokenUsageSnapshot;
+  }>("/api/backend/generate", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function compareGenerationModels(payload: {
+  models: string[];
+  paket_id: number;
+  tema?: string;
+  nama_volume?: string;
+  jumlah: number;
+  jumlah_bab?: number;
+  catatan: string;
+  bahasa: string;
+  komposisi?: Record<string, number>;
+  gaya_warna_ikon?: "natural" | "red_monochrome" | string;
+  program_game?: string;
+  gaya_komposisi?: string;
+}) {
+  return requestJson<{
+    results: CompareModelResult[];
+    target_komposisi: Record<string, number>;
+    token_usage?: TokenUsageSnapshot;
+  }>("/api/backend/generate/compare", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export function rerenderJobImages(
@@ -295,16 +326,18 @@ export function fetchIcons(query?: string) {
 
 export function generateIconSuggestion(
   query: string,
-  mode: "twemoji" | "ai_svg" = "twemoji"
+  mode: "twemoji" | "ai_svg" = "twemoji",
+  arahan: string = ""
 ) {
   return requestJson<{
     suggestion: Omit<IconItem, "id"> & { svg_content?: string };
     svg_cached: boolean;
     already_exists: boolean;
     mode?: string;
+    token_usage?: TokenUsageSnapshot;
   }>("/api/backend/icons/generate", {
     method: "POST",
-    body: JSON.stringify({ query, mode }),
+    body: JSON.stringify({ query, mode, arahan }),
   });
 }
 

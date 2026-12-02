@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import xml.etree.ElementTree as ET
 from abc import ABC, abstractmethod
 from typing import Any
@@ -166,8 +167,8 @@ _SVG_ALLOWED_TAGS = {
 }
 
 
-def _sanitize_svg_vector(raw_svg: str) -> str:
-    """Bersihkan dan normalkan kode SVG agar valid, aman, dan ber-viewBox 36x36."""
+def _sanitize_svg_vector(raw_svg: str, *, default_viewbox: str = "0 0 512 512") -> str:
+    """Bersihkan kode SVG (buang <script>, <foreignObject>, <image>, atribut on*, dan href eksternal)."""
     text = (raw_svg or "").strip()
     start = text.lower().find("<svg")
     end = text.lower().rfind("</svg>")
@@ -178,26 +179,38 @@ def _sanitize_svg_vector(raw_svg: str) -> str:
         ET.register_namespace("", "http://www.w3.org/2000/svg")
         root = ET.fromstring(snippet)
     except ET.ParseError:
-        return snippet
+        # Fallback regex sanitasi bila XML memiliki entitas minor
+        cleaned = re.sub(r"<\s*(script|foreignObject|image)\b[^>]*>.*?<\s*/\s*\1\s*>", "", snippet, flags=re.IGNORECASE | re.DOTALL)
+        cleaned = re.sub(r"<\s*(script|foreignObject|image)\b[^>]*/\s*>", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s+on[a-z]+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s+(?:xlink:)?href\s*=\s*\"(?!#)[^\"]*\"", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s+(?:xlink:)?href\s*=\s*'(?!#)[^']*'", "", cleaned, flags=re.IGNORECASE)
+        return cleaned
 
     def _local(tag: str) -> str:
         return tag.split("}", 1)[-1].lower()
 
+    def _clean_attrs(elem: ET.Element) -> None:
+        for attr in list(elem.attrib.keys()):
+            low = attr.lower()
+            if low.startswith("on"):
+                del elem.attrib[attr]
+            elif low in ("href", "xlink:href") or low.endswith("}href"):
+                if not str(elem.attrib[attr]).strip().startswith("#"):
+                    del elem.attrib[attr]
+
     def _clean_elem(parent: ET.Element) -> None:
+        _clean_attrs(parent)
         for ch in list(parent):
             t = _local(ch.tag)
             if t not in _SVG_ALLOWED_TAGS:
                 parent.remove(ch)
                 continue
-            for attr in list(ch.attrib.keys()):
-                if attr.lower().startswith("on") or attr.lower() in ("href", "xlink:href"):
-                    if not str(ch.attrib[attr]).startswith("#"):
-                        del ch.attrib[attr]
             _clean_elem(ch)
 
     _clean_elem(root)
     if not root.get("viewBox"):
-        root.set("viewBox", "0 0 36 36")
+        root.set("viewBox", default_viewbox)
     return ET.tostring(root, encoding="unicode", xml_declaration=False)
 
 
@@ -240,28 +253,70 @@ class LLMProvider(ABC):
 
     provider_name: str = "unknown"
     model_name: str = ""
-    max_retries: int = 2
+    max_retries: int = 0
 
     def __init__(self) -> None:
-        self._usage_records: list[dict[str, int]] = []
+        self._usage_records: list[dict[str, Any]] = []
+        self._last_remaining_tokens_provider: int | None = None
+        self._tokens_na: bool = False
+        self._fallback_from: str | None = None
 
     def reset_usage(self) -> None:
         self._usage_records = []
+        self._last_remaining_tokens_provider = None
+        self._tokens_na = False
+        self._fallback_from = None
 
-    def _record_usage(self, input_tokens: int = 0, output_tokens: int = 0) -> None:
+    def _record_usage(
+        self,
+        input_tokens: int | None = 0,
+        output_tokens: int | None = 0,
+        *,
+        total_tokens: int | None = None,
+        duration_ms: int = 0,
+        remaining_tokens_provider: int | None = None,
+        tokens_na: bool = False,
+        fallback_from: str | None = None,
+    ) -> None:
+        self._fallback_from = fallback_from
+        if tokens_na:
+            self._tokens_na = True
+        if input_tokens is None or output_tokens is None:
+            self._tokens_na = True
+            in_tok = 0
+            out_tok = 0
+            tot_tok = 0
+        else:
+            in_tok = max(0, int(input_tokens))
+            out_tok = max(0, int(output_tokens))
+            tot_tok = (
+                max(0, int(total_tokens))
+                if total_tokens is not None
+                else (in_tok + out_tok)
+            )
+        if remaining_tokens_provider is not None:
+            self._last_remaining_tokens_provider = int(remaining_tokens_provider)
         self._usage_records.append(
             {
-                "input_tokens": max(0, int(input_tokens)),
-                "output_tokens": max(0, int(output_tokens)),
+                "input_tokens": in_tok,
+                "output_tokens": out_tok,
+                "total_tokens": tot_tok,
+                "duration_ms": max(0, int(duration_ms)),
+                "remaining_tokens_provider": remaining_tokens_provider,
+                "tokens_na": bool(tokens_na),
             }
         )
 
     def get_usage_summary(self) -> dict[str, Any]:
-        """Ringkasan pemakaian token dan estimasi biaya USD seluruh pemanggilan sejak reset."""
+        """Ringkasan pemakaian token, durasi, sisa provider, dan estimasi biaya USD."""
         calls = len(self._usage_records)
-        input_tokens = sum(r["input_tokens"] for r in self._usage_records)
-        output_tokens = sum(r["output_tokens"] for r in self._usage_records)
-        total_tokens = input_tokens + output_tokens
+        input_tokens = sum(int(r.get("input_tokens") or 0) for r in self._usage_records)
+        output_tokens = sum(int(r.get("output_tokens") or 0) for r in self._usage_records)
+        total_tokens = sum(int(r.get("total_tokens") or (int(r.get("input_tokens") or 0) + int(r.get("output_tokens") or 0))) for r in self._usage_records)
+        duration_ms = sum(int(r.get("duration_ms") or 0) for r in self._usage_records)
+        tokens_na = bool(getattr(self, "_tokens_na", False)) or (
+            bool(self._usage_records) and all(r.get("tokens_na") for r in self._usage_records)
+        )
 
         # Estimasi tarif publik per 1 juta token (USD); mock = $0
         input_rate_per_m = 0.0
@@ -285,10 +340,14 @@ class LLMProvider(ABC):
         return {
             "provider": self.provider_name,
             "model": self.model_name or self.provider_name,
+            "fallback_from": getattr(self, "_fallback_from", None),
             "calls": calls,
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "total_tokens": total_tokens,
+            "tokens_na": tokens_na,
+            "duration_ms": duration_ms,
+            "remaining_tokens_provider": getattr(self, "_last_remaining_tokens_provider", None),
             "estimasi_biaya_usd": cost_usd,
         }
 
@@ -298,6 +357,12 @@ class LLMProvider(ABC):
     ) -> str:
         """Kirim prompt ke model dan kembalikan string respons mentah (diharapkan JSON)."""
 
+    def _complete_text(
+        self, system_prompt: str, user_prompt: str, context: dict[str, Any]
+    ) -> str:
+        """Kirim prompt teks bebas (mis. SVG mentah). Default memanggil `_complete_json`."""
+        return self._complete_json(system_prompt, user_prompt, context)
+
     def _call_with_schema(
         self,
         system_prompt: str,
@@ -305,25 +370,29 @@ class LLMProvider(ABC):
         schema: dict[str, Any],
         context: dict[str, Any],
     ) -> dict[str, Any]:
-        """Panggil LLM, validasi terhadap skema JSON, dan ulangi maks 2 kali bila gagal."""
+        """Panggil LLM dan validasi terhadap skema JSON (tanpa retry otomatis bila max_retries=0)."""
         current_prompt = user_prompt
         last_error: str = ""
+        retries = max(0, int(getattr(self, "max_retries", 0)))
 
-        for attempt in range(self.max_retries + 1):
+        for attempt in range(retries + 1):
             before_count = len(getattr(self, "_usage_records", []))
+            t0 = time.perf_counter()
             raw = self._complete_json(system_prompt, current_prompt, context)
-            # Pastikan setiap panggilan tercatat walau subclass sederhana tidak memanggil _record_usage
+            elapsed_ms = int(round((time.perf_counter() - t0) * 1000))
             if not hasattr(self, "_usage_records"):
                 self._usage_records = []
             if len(self._usage_records) == before_count:
-                self._record_usage(0, 0)
+                self._record_usage(0, 0, duration_ms=elapsed_ms)
+            elif self._usage_records[-1].get("duration_ms", 0) == 0 and elapsed_ms > 0:
+                self._usage_records[-1]["duration_ms"] = elapsed_ms
             try:
                 data = _extract_json_object(raw)
                 jsonschema.validate(instance=data, schema=schema)
                 return data
             except (json.JSONDecodeError, ValueError, jsonschema.ValidationError) as exc:
                 last_error = str(exc)
-                if attempt < self.max_retries:
+                if attempt < retries:
                     current_prompt = (
                         f"{user_prompt}\n\n"
                         f"PERBAIKAN WAJIB (percobaan ulang {attempt + 1}): "
@@ -332,7 +401,7 @@ class LLMProvider(ABC):
                     )
 
         raise LLMValidationError(
-            f"Output LLM gagal validasi skema JSON setelah {self.max_retries + 1} percobaan: {last_error}"
+            f"Output LLM gagal validasi skema JSON setelah {retries + 1} percobaan: {last_error}"
         )
 
     def propose_answers(
@@ -726,44 +795,56 @@ class LLMProvider(ABC):
             ],
         }
 
-    def generate_ai_icon_asset(self, query: str) -> dict[str, Any]:
-        """Generate aset SVG vektor custom berkualitas tinggi (<svg viewBox='0 0 36 36'>) beserta metadata."""
+    def generate_ai_icon_asset(self, query: str, arahan: str = "") -> dict[str, Any]:
+        """Generate aset SVG kartun animasi 2D (<svg viewBox='0 0 512 512'>) dengan max output token 4096."""
         clean_q = (query or "").strip()
-        system_prompt = (
-            "Kamu adalah ilustrator vektor senior spesialis ikon flat bergaya Twemoji untuk game 'Main Yuk!'. "
-            "Keluarkan HANYA JSON valid sesuai skema, berisi metadata ikon DAN `svg_content` berupa ilustrasi "
-            "SVG yang sangat rapi, detail, proporsional, dan menarik secara visual."
+        words = clean_q.split()
+        objek = words[0].lower() if words else "objek"
+        objek_clean = re.sub(r"[^a-z0-9_-]+", "", objek) or "objek"
+        user_arahan = (arahan or clean_q or objek_clean).strip()
+
+        prompt = (
+            f"Gambar '{clean_q or objek_clean}' sebagai SVG kartun animasi 2D ramah anak, bukan ikon datar. "
+            "Outline tegas lebih gelap dari warna isi (stroke 4, round), 4-6 warna cerah dengan gradient, "
+            "highlight putih transparan, bayangan lembut di bawah, detail khas objek, 15-40 elemen, sudut membulat. "
+            f"Arahan pengguna (wajib diikuti): '{user_arahan}'. "
+            "Output hanya satu tag <svg viewBox='0 0 512 512'> tanpa teks lain, tanpa <image>, <script>, <foreignObject>, latar transparan."
         )
-        user_prompt = (
-            f"Buat aset SVG vektor custom + metadata sesuai permintaan pengguna berikut:\n"
-            f"PERMINTAAN CUSTOM: '{clean_q}'\n\n"
-            "STANDAR KUALITAS VISUAL SVG (WAJIB DIPENUHI AGAR HASIL BAGUS):\n"
-            "1. Format akar WAJIB `<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 36 36\">...</svg>`.\n"
-            "2. Gambar harus berada rapi di tengah area aman `x: 3..33, y: 3..33` (tidak terpotong di pinggir).\n"
-            "3. Minimal terdiri dari 6 sampai 14 elemen vektor berlapis (`<path>`, `<circle>`, `<ellipse>`, `<rect>`, `<polygon>`) "
-            "yang membentuk siluet jelas, detail utama, bayangan (warna lebih gelap), dan kilau/highlight (warna lebih terang).\n"
-            "4. Gunakan palet warna cerah dan harmonis bergaya Twemoji (misal hijau `#5C913B`/`#77B255`, kuning `#FFCC4D`/`#F4900C`, "
-            "merah `#DD2E44`/`#EA596E`, biru `#55ACEE`/`#3B88C3`, cokelat `#C1694F`/`#662113`, krem `#FFE8B6`).\n"
-            "5. DILARANG memakai elemen `<text>` atau menuliskan huruf/angka di dalam SVG.\n"
-            "6. Contoh kualitas yang diharapkan (misal lampion): "
-            "`<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 36 36\">"
-            "<path fill=\"#FFAC33\" d=\"M17 2h2v4h-2zm0 26h2v6h-2z\"/>"
-            "<ellipse fill=\"#DD2E44\" cx=\"18\" cy=\"17\" rx=\"10\" ry=\"11\"/>"
-            "<ellipse fill=\"#EA596E\" cx=\"18\" cy=\"17\" rx=\"6\" ry=\"11\"/>"
-            "<path fill=\"#F4900C\" d=\"M13 6h10v2H13zm0 20h10v2H13z\"/>"
-            "<ellipse fill=\"#FFD983\" opacity=\"0.55\" cx=\"14.5\" cy=\"13\" rx=\"2\" ry=\"4\"/></svg>`.\n\n"
-            "METADATA:\n"
-            "- kode_hex: slug huruf kecil unik berawalan `ai_` (contoh: `ai_ketupat`, `ai_kompor_biru`).\n"
-            "- nama_id & kata_utama: 1 kata benda utama Bahasa Indonesia huruf kecil tanpa spasi yang mewakili gambar ini.\n"
-            "- nama_en: 1 kata benda Bahasa Inggris huruf kecil tanpa spasi.\n"
-            "- deskripsi_netral & deskripsi_netral_en: jelaskan bentuk & warna tanpa menyebut nama bendanya.\n"
-            "Kembalikan JSON valid sesuai skema."
-        )
-        ctx = {"task": "generate_ai_icon_asset", "query": clean_q}
-        data = self._call_with_schema(
-            system_prompt, user_prompt, ICON_ASSET_SVG_SCHEMA, ctx
-        )
-        return self._normalize_ai_svg_item(data, fallback_name=clean_q)
+        ctx = {
+            "task": "generate_ai_icon_asset",
+            "query": clean_q or objek_clean,
+            "arahan": user_arahan,
+            "response_format": "text",
+            "max_output_tokens": 4096,
+        }
+        before_count = len(getattr(self, "_usage_records", []))
+        t0 = time.perf_counter()
+        raw_text = self._complete_text("", prompt, ctx)
+        elapsed_ms = int(round((time.perf_counter() - t0) * 1000))
+        if not hasattr(self, "_usage_records"):
+            self._usage_records = []
+        if len(self._usage_records) == before_count:
+            self._record_usage(0, 0, duration_ms=elapsed_ms)
+        elif self._usage_records[-1].get("duration_ms", 0) == 0 and elapsed_ms > 0:
+            self._usage_records[-1]["duration_ms"] = elapsed_ms
+
+        sanitized_svg = _sanitize_svg_vector(raw_text, default_viewbox="0 0 512 512")
+        if not sanitized_svg or "<svg" not in sanitized_svg.lower():
+            raise LLMError("Respons AI tidak menghasilkan tag <svg> yang valid.")
+
+        slug = re.sub(r"[^a-z0-9_-]+", "_", objek_clean).strip("_") or "asset"
+        return {
+            "kode_hex": f"ai_{slug}"[:64],
+            "nama_id": objek_clean,
+            "kata_utama": objek_clean,
+            "nama_en": objek_clean,
+            "ambigu": False,
+            "sinonim": [],
+            "deskripsi_netral": "ilustrasi kartun dua dimensi berwarna cerah bergradasi dengan garis tepi tegas dan bayangan lembut",
+            "deskripsi_netral_en": "a cheerful 2D cartoon illustration with gradients, bold rounded outline, and soft shadow",
+            "tag": ["kartun-2d", "ai-asset"],
+            "svg_content": sanitized_svg,
+        }
 
     def _normalize_ai_svg_item(
         self, data: dict[str, Any], fallback_name: str = "objek"
@@ -907,18 +988,19 @@ class LLMProvider(ABC):
             else "Mode RANDOM BARU: pilihkan objek benda nyata yang menarik & beragam (kuliner Nusantara, alat musik, flora, fauna, benda sehari-hari, landmark, olahraga)."
         )
         system_prompt = (
-            "Kamu adalah ilustrator vektor senior bergaya Twemoji untuk game 'Main Yuk!'. "
-            "Keluarkan HANYA JSON valid {\"icons\": [...]} berisi daftar aset SVG vektor flat berkualitas tinggi dan UNIK."
+            "Kamu adalah ilustrator kartun animasi 2D ramah anak untuk game 'Main Yuk!'. "
+            "Keluarkan HANYA JSON valid {\"icons\": [...]} berisi daftar aset SVG kartun 2D berkualitas tinggi dan UNIK."
         )
         user_prompt = (
-            f"Buatkan tepat {safe_count} aset SVG vektor custom + metadata yang BENAR-BENAR BARU.\n"
+            f"Buatkan tepat {safe_count} aset SVG kartun animasi 2D + metadata yang BENAR-BENAR BARU.\n"
             f"- {topic_line}\n"
             "- ATURAN WAJIB ANTI-DUPLIKAT: DILARANG membuat objek/kata yang sudah ada di katalog:\n"
             f"  * Kata sudah ada: {json.dumps(avoid_n[:180], ensure_ascii=False)}\n"
             f"  * kode_hex sudah ada: {json.dumps(avoid_h[:180], ensure_ascii=False)}\n"
-            "- Setiap svg_content WAJIB `<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 36 36\">...</svg>` "
-            "berisi 5-12 elemen vektor berlapis (bentuk dasar, bayangan, highlight), berwarna cerah harmonis, "
-            "proporsional di tengah area `3..33`, dan TANPA elemen `<text>`.\n"
+            "- Setiap svg_content WAJIB `<svg viewBox=\"0 0 512 512\" xmlns=\"http://www.w3.org/2000/svg\">...</svg>` "
+            "gaya kartun animasi 2D ramah anak (bukan ikon datar): outline tegas lebih gelap dari warna isi (stroke 4, round), "
+            "4-6 warna cerah dengan gradient, highlight putih transparan, bayangan lembut di bawah, detail khas objek, "
+            "15-40 elemen, sudut membulat, latar transparan, TANPA <image>, <script>, <foreignObject>, dan TANPA <text>.\n"
             "- kode_hex memakai prefix `ai_` (misal `ai_angklung`, `ai_komodo`).\n"
             "Kembalikan JSON valid sesuai skema."
         )
@@ -928,6 +1010,7 @@ class LLMProvider(ABC):
             "count": safe_count,
             "avoid_names": avoid_n,
             "avoid_hexes": avoid_h,
+            "max_output_tokens": 4096,
         }
         data = self._call_with_schema(
             system_prompt, user_prompt, ICON_ASSET_BATCH_SCHEMA, ctx

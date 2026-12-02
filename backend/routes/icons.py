@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from flask import Blueprint, Response, current_app, jsonify, request
-from flask_jwt_extended import jwt_required
+from flask_jwt_extended import get_jwt_identity, jwt_required
 
 from backend.core.image_renderer import (
     DEFAULT_CACHE_DIR,
@@ -17,6 +17,7 @@ from backend.extensions import db
 from backend.models import Icon
 from backend.services.generator_service import get_runtime_settings
 from backend.services.llm import LLMError, get_llm_provider
+from backend.services.usage_service import get_usage_snapshot, record_llm_usage_summary
 
 icons_bp = Blueprint("icons", __name__, url_prefix="/api/icons")
 
@@ -47,19 +48,23 @@ def get_icon_svg_file(kode_hex: str):
 @icons_bp.post("/generate")
 @jwt_required()
 def generate_icon_suggestion():
-    """Generate otomatis metadata ikon (kode_hex Twemoji / aset SVG AI, nama ID/EN, deskripsi netral)."""
+    """Generate otomatis metadata ikon (Twemoji atau kartun SVG AI 512x512) dari nama objek + arahan."""
     data = request.get_json(silent=True) or {}
     query = str(data.get("query", "") or "").strip()
+    arahan = str(data.get("arahan", "") or "").strip()
     mode = str(data.get("mode", "twemoji") or "twemoji").strip().lower()
     if not query:
         return jsonify({"error": "Nama benda/ikon wajib diisi."}), 400
 
+    runtime_settings = get_runtime_settings()
     try:
-        llm = get_llm_provider(current_app.config, runtime_settings=get_runtime_settings())
+        llm = get_llm_provider(current_app.config, runtime_settings=runtime_settings)
+        llm.reset_usage()
         if mode == "ai_svg":
-            suggestion = llm.generate_ai_icon_asset(query)
+            suggestion = llm.generate_ai_icon_asset(query, arahan=arahan)
         else:
             suggestion = llm.suggest_icon_metadata(query)
+        record_llm_usage_summary(llm.get_usage_summary())
     except LLMError as exc:
         return jsonify({"error": f"Gagal generate metadata ikon: {exc}"}), 502
 
@@ -77,6 +82,7 @@ def generate_icon_suggestion():
     already_exists = bool(
         kode_hex and Icon.query.filter_by(kode_hex=kode_hex).first()
     )
+    identity = str(get_jwt_identity() or request.remote_addr)
     return (
         jsonify(
             {
@@ -84,6 +90,9 @@ def generate_icon_suggestion():
                 "svg_cached": svg_cached,
                 "already_exists": already_exists,
                 "mode": mode,
+                "token_usage": get_usage_snapshot(
+                    user_identity=identity, runtime_settings=runtime_settings
+                ),
             }
         ),
         200,
@@ -99,8 +108,10 @@ def generate_icon_batch():
     count = max(1, min(50, int(data.get("count") or 50)))
     use_ai_svg = bool(data.get("use_ai_svg", False))
 
+    runtime_settings = get_runtime_settings()
     try:
-        llm = get_llm_provider(current_app.config, runtime_settings=get_runtime_settings())
+        llm = get_llm_provider(current_app.config, runtime_settings=runtime_settings)
+        llm.reset_usage()
     except LLMError as exc:
         return jsonify({"error": f"Gagal menyiapkan provider AI: {exc}"}), 502
 
@@ -229,12 +240,18 @@ def generate_icon_batch():
         if added_in_round == 0 and is_explicit_list:
             break
 
+    if created:
+        record_llm_usage_summary(llm.get_usage_summary())
+    identity = str(get_jwt_identity() or request.remote_addr)
     return (
         jsonify(
             {
                 "created": [ic["nama_id"] for ic in created],
                 "created_count": len(created),
                 "skipped_count": skipped,
+                "token_usage": get_usage_snapshot(
+                    user_identity=identity, runtime_settings=runtime_settings
+                ),
             }
         ),
         201,

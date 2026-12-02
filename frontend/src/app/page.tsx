@@ -1,23 +1,33 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Clock } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { CompareModelsResults } from "@/components/CompareModelsResults";
 import {
   GenerateForm,
   type GenerateFormValues,
 } from "@/components/GenerateForm";
+import { TokenUsagePanel } from "@/components/TokenUsagePanel";
 import {
   ApiError,
+  compareGenerationModels,
   createGenerationJob,
   fetchJobs,
   fetchPackages,
   fetchSettings,
+  fetchUsage,
   updateSettings,
 } from "@/lib/api";
-import type { GenerationJob, PackageItem, RuntimeSettings } from "@/lib/types";
+import type {
+  CompareModelResult,
+  GenerationJob,
+  PackageItem,
+  RuntimeSettings,
+  TokenUsageSnapshot,
+} from "@/lib/types";
 
 export default function HomeAturKetentuanPage() {
   const router = useRouter();
@@ -25,18 +35,37 @@ export default function HomeAturKetentuanPage() {
   const [recentJobs, setRecentJobs] = useState<GenerationJob[]>([]);
   const [runtimeSettings, setRuntimeSettings] =
     useState<RuntimeSettings | null>(null);
+  const [tokenUsage, setTokenUsage] = useState<TokenUsageSnapshot | null>(null);
+  const [loadingUsage, setLoadingUsage] = useState(false);
+  const [compareResults, setCompareResults] = useState<CompareModelResult[]>([]);
+  const [compareTargetKomposisi, setCompareTargetKomposisi] = useState<
+    Record<string, number>
+  >({});
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const refreshUsage = useCallback(async () => {
+    setLoadingUsage(true);
+    try {
+      const u = await fetchUsage();
+      setTokenUsage(u);
+    } catch {
+      // Abaikan kegagalan segarkan pasif
+    } finally {
+      setLoadingUsage(false);
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
-    Promise.all([fetchPackages(), fetchJobs(), fetchSettings()])
-      .then(([pkgRes, jobsRes, settingsRes]) => {
+    Promise.all([fetchPackages(), fetchJobs(), fetchSettings(), fetchUsage()])
+      .then(([pkgRes, jobsRes, settingsRes, usageRes]) => {
         if (!active) return;
         setPackages(pkgRes.packages || []);
         setRecentJobs(jobsRes.jobs || []);
         setRuntimeSettings(settingsRes.settings || null);
+        setTokenUsage(usageRes);
         setLoadingInitial(false);
       })
       .catch((err) => {
@@ -48,22 +77,7 @@ export default function HomeAturKetentuanPage() {
         );
         setLoadingInitial(false);
       });
-    async function handleUpdateRuntimeSettings(
-    patch: Partial<RuntimeSettings>
-  ) {
-    try {
-      const res = await updateSettings(patch);
-      setRuntimeSettings(res.settings);
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Gagal memperbarui pengaturan model/limit AI."
-      );
-    }
-  }
-
-  return () => {
+    return () => {
       active = false;
     };
   }, []);
@@ -73,12 +87,44 @@ export default function HomeAturKetentuanPage() {
     setSubmitting(true);
     try {
       const res = await createGenerationJob(values);
+      if (res.token_usage) {
+        setTokenUsage(res.token_usage);
+      } else {
+        await refreshUsage();
+      }
       router.push(`/jobs/${res.job.id}`);
     } catch (err) {
+      await refreshUsage();
       setError(
         err instanceof ApiError
           ? err.message
           : "Gagal membuat draf soal. Silakan coba kembali."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCompare(
+    values: GenerateFormValues & { models: string[] }
+  ) {
+    setError(null);
+    setSubmitting(true);
+    try {
+      const res = await compareGenerationModels(values);
+      setCompareResults(res.results || []);
+      setCompareTargetKomposisi(res.target_komposisi || values.komposisi);
+      if (res.token_usage) {
+        setTokenUsage(res.token_usage);
+      } else {
+        await refreshUsage();
+      }
+    } catch (err) {
+      await refreshUsage();
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Gagal membandingkan model. Silakan coba kembali."
       );
     } finally {
       setSubmitting(false);
@@ -91,6 +137,7 @@ export default function HomeAturKetentuanPage() {
     try {
       const res = await updateSettings(patch);
       setRuntimeSettings(res.settings);
+      await refreshUsage();
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -150,6 +197,13 @@ export default function HomeAturKetentuanPage() {
           </div>
         </section>
 
+        {/* Panel Penggunaan Token selalu terlihat & diperbarui setiap generate */}
+        <TokenUsagePanel
+          usage={tokenUsage}
+          loading={loadingUsage}
+          onRefresh={refreshUsage}
+        />
+
         {loadingInitial ? (
           <div
             role="status"
@@ -166,8 +220,14 @@ export default function HomeAturKetentuanPage() {
             runtimeSettings={runtimeSettings}
             onUpdateRuntimeSettings={handleUpdateRuntimeSettings}
             onSubmit={handleGenerate}
+            onCompare={handleCompare}
           />
         )}
+
+        <CompareModelsResults
+          results={compareResults}
+          targetKomposisi={compareTargetKomposisi}
+        />
 
         {/* Riwayat Job Terbaru */}
         {recentJobs.length > 0 && (

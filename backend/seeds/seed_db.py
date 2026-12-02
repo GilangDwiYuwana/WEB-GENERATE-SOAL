@@ -7,7 +7,7 @@ from sqlalchemy import inspect, text
 
 from backend.core.difficulty import DEFAULT_DIFFICULTY_WEIGHTS
 from backend.extensions import db
-from backend.models import Icon, Package, Setting, User
+from backend.models import Icon, LLMUsage, Package, Setting, User
 from backend.seeds.icons_seed import SEED_ICONS
 
 DEFAULT_SETTINGS: dict[str, object] = {
@@ -204,6 +204,14 @@ def _ensure_schema_columns() -> None:
                 text(
                     "ALTER TABLE generation_jobs ADD COLUMN gaya_komposisi VARCHAR(40) NOT NULL DEFAULT 'campuran'"
                 )
+            )
+    if not inspector.has_table("llm_usage"):
+        LLMUsage.__table__.create(bind=db.engine, checkfirst=True)
+    else:
+        usage_cols = {c["name"] for c in inspector.get_columns("llm_usage")}
+        if "fallback_from" not in usage_cols:
+            db.session.execute(
+                text("ALTER TABLE llm_usage ADD COLUMN fallback_from VARCHAR(100)")
             )
     db.session.commit()
 
