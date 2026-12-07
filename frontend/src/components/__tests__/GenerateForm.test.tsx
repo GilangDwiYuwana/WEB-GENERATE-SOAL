@@ -270,7 +270,7 @@ describe("GenerateForm (Layar 1 Atur Ketentuan)", () => {
 
     expect(onCompare).toHaveBeenCalledWith(
       expect.objectContaining({
-        models: ["gemini-3.1-flash-lite", "mock"],
+        models: ["gemini-3.8-flash", "mock"],
         jumlah: 20,
         jumlah_bab: 2,
       })

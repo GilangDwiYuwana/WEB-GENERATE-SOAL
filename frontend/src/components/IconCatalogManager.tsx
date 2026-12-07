@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import {
+  Cpu,
   Edit2,
   Loader2,
   Plus,
@@ -21,13 +22,28 @@ import {
   updateIcon,
 } from "@/lib/api";
 import { twemojiSvgUrl } from "@/lib/composition";
-import type { IconItem } from "@/lib/types";
+import type { IconItem, RuntimeSettings, TokenUsageSnapshot } from "@/lib/types";
 
 interface IconCatalogManagerProps {
   icons: IconItem[];
   onChanged: () => Promise<void>;
   onFeedback: (type: "success" | "error", msg: string) => void;
+  runtimeSettings?: RuntimeSettings | null;
+  tokenUsage?: TokenUsageSnapshot | null;
+  onUpdateRuntimeSettings?: (patch: Partial<RuntimeSettings>) => Promise<void>;
+  onTokenUsageChange?: (usage: TokenUsageSnapshot) => void;
+  onRefreshUsage?: () => Promise<void>;
 }
+
+const GEMINI_ICON_MODEL_OPTIONS = [
+  "auto",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.6-flash",
+  "gemini-2.0-flash",
+  "gemini-3.1-flash-lite",
+  "gemini-2.5-flash",
+];
 
 const EMPTY_FORM = {
   kode_hex: "",
@@ -45,6 +61,11 @@ export function IconCatalogManager({
   icons,
   onChanged,
   onFeedback,
+  runtimeSettings = null,
+  tokenUsage = null,
+  onUpdateRuntimeSettings,
+  onTokenUsageChange,
+  onRefreshUsage,
 }: IconCatalogManagerProps) {
   const [search, setSearch] = useState("");
   const [showAddForm, setShowAddForm] = useState(false);
@@ -60,7 +81,53 @@ export function IconCatalogManager({
   const [batchUseAiSvg, setBatchUseAiSvg] = useState(false);
   const [generatingBatch, setGeneratingBatch] = useState(false);
   const [generatingIcon, setGeneratingIcon] = useState(false);
+  const [updatingModel, setUpdatingModel] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const llmProvider = (
+    runtimeSettings?.llm_provider ||
+    tokenUsage?.provider ||
+    "mock"
+  ).toLowerCase();
+  const activeGeminiSetting =
+    runtimeSettings?.gemini_model ||
+    tokenUsage?.gemini_model_setting ||
+    "auto";
+  const activeModelName =
+    llmProvider === "gemini"
+      ? activeGeminiSetting
+      : runtimeSettings?.llm_model || tokenUsage?.model || llmProvider;
+  const activeModelLabel =
+    activeModelName === "auto" ? "Auto (Fallback)" : activeModelName;
+  const geminiModels =
+    runtimeSettings?.gemini_available_models || GEMINI_ICON_MODEL_OPTIONS;
+  const fallbackStatus =
+    tokenUsage?.fallback_status && tokenUsage.fallback_status.length > 0
+      ? tokenUsage.fallback_status
+      : (runtimeSettings?.gemini_fallback_order || []).map((m) => ({
+          model: m,
+          status: "aktif",
+          cooldown_until: null,
+        }));
+  const lastCall = tokenUsage?.last_call ?? null;
+
+  async function handleModelChange(nextModel: string) {
+    if (!onUpdateRuntimeSettings) return;
+    setUpdatingModel(true);
+    try {
+      await onUpdateRuntimeSettings({ gemini_model: nextModel });
+      await onRefreshUsage?.();
+    } catch (err) {
+      onFeedback(
+        "error",
+        err instanceof ApiError
+          ? err.message
+          : "Gagal mengubah model Gemini untuk generate ikon."
+      );
+    } finally {
+      setUpdatingModel(false);
+    }
+  }
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -137,6 +204,11 @@ export function IconCatalogManager({
         setSvgContent("");
         setSvgFileName("");
       }
+      if (res.token_usage && onTokenUsageChange) {
+        onTokenUsageChange(res.token_usage);
+      } else {
+        await onRefreshUsage?.();
+      }
       onFeedback(
         "success",
         res.already_exists
@@ -148,6 +220,7 @@ export function IconCatalogManager({
               }. Periksa lalu klik Simpan Ikon.`
       );
     } catch (err) {
+      await onRefreshUsage?.();
       onFeedback(
         "error",
         err instanceof ApiError ? err.message : "Gagal generate ikon otomatis."
@@ -167,6 +240,11 @@ export function IconCatalogManager({
         targetCount,
         batchUseAiSvg
       );
+      if (res.token_usage && onTokenUsageChange) {
+        onTokenUsageChange(res.token_usage);
+      } else {
+        await onRefreshUsage?.();
+      }
       onFeedback(
         "success",
         `Berhasil membuat & menyimpan ${res.created_count} ikon/aset baru yang belum ada di katalog${
@@ -180,6 +258,7 @@ export function IconCatalogManager({
       setBatchQuery("");
       await onChanged();
     } catch (err) {
+      await onRefreshUsage?.();
       onFeedback(
         "error",
         err instanceof ApiError ? err.message : "Gagal generate batch ikon AI."
@@ -332,6 +411,92 @@ export function IconCatalogManager({
 
           {!editingId && (
             <div className="rounded-xl border border-[#D8E1D2] bg-white p-3.5 space-y-3">
+              <div
+                aria-label="Informasi Model AI Generate Ikon"
+                className="rounded-lg border border-[#DCE6CF] bg-studio-banner/50 px-3 py-2 space-y-1.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-brand-ink">
+                    <Cpu className="h-3.5 w-3.5 text-brand-green" aria-hidden="true" />
+                    <span>
+                      Model AI Ikon:{" "}
+                      <span className="uppercase">{llmProvider}</span>{" "}
+                      <span className="font-mono text-brand-green-dark">
+                        ({activeModelLabel})
+                      </span>
+                    </span>
+                    {lastCall?.model && (
+                      <span className="rounded bg-white border border-[#DCE6CF] px-2 py-0.5 text-[11px] font-semibold text-brand-navy">
+                        Terakhir dipakai: <span className="font-mono">{lastCall.model}</span>
+                      </span>
+                    )}
+                    {lastCall?.fallback_from && (
+                      <span className="rounded bg-amber-100 border border-amber-300 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                        Fallback dari {lastCall.fallback_from}
+                      </span>
+                    )}
+                  </div>
+
+                  {llmProvider === "gemini" && onUpdateRuntimeSettings && (
+                    <div className="flex items-center gap-2">
+                      <label
+                        htmlFor="icon-select-gemini-model"
+                        className="text-[11px] font-semibold text-brand-ink"
+                      >
+                        Pilih Model:
+                      </label>
+                      <select
+                        id="icon-select-gemini-model"
+                        aria-label="Pilihan Model Gemini Ikon"
+                        value={activeGeminiSetting}
+                        disabled={generatingIcon || generatingBatch || saving || updatingModel}
+                        onChange={(e) => handleModelChange(e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-brand-ink"
+                      >
+                        {geminiModels.map((m) => (
+                          <option key={m} value={m}>
+                            {m === "auto" ? "Auto (Fallback)" : m}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                {llmProvider === "gemini" && fallbackStatus.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#DCE6CF]/70">
+                    <span className="text-[10px] font-bold text-studio-muted">
+                      Urutan Anti-Limit:
+                    </span>
+                    {fallbackStatus.map((item, idx) => {
+                      const isCooldown = item.status === "cooldown";
+                      const quota = (tokenUsage?.model_quotas || []).find(
+                        (q) => q.model === item.model
+                      );
+                      return (
+                        <span
+                          key={item.model}
+                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold border ${
+                            isCooldown
+                              ? "border-amber-300 bg-amber-50 text-amber-900"
+                              : "border-emerald-200 bg-emerald-50 text-emerald-900"
+                          }`}
+                        >
+                          <span>{idx + 1}.</span>
+                          <span className="font-mono">{item.model}</span>
+                          <span>· {isCooldown ? "Cooldown" : "Aktif"}</span>
+                          {quota && (
+                            <span className="text-slate-600">
+                              ({quota.sisa_token.toLocaleString("id-ID")} · {quota.sisa_pct}%)
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-brand-ink">
                   Mode Generate Ikon / Aset AI:

@@ -202,6 +202,10 @@ export default function HomeAturKetentuanPage() {
           usage={tokenUsage}
           loading={loadingUsage}
           onRefresh={refreshUsage}
+          availableModels={runtimeSettings?.gemini_available_models}
+          onSelectModel={(model) =>
+            handleUpdateRuntimeSettings({ gemini_model: model })
+          }
         />
 
         {loadingInitial ? (

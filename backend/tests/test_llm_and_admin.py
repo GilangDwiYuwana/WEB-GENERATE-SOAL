@@ -497,25 +497,97 @@ def test_api_usage_fallback_status_and_compare_override_no_fallback(
     app.config["GEMINI_MODEL"] = "auto"
 
     # Mode Bandingkan Model (model_override) tidak menggunakan Auto Fallback
-    override_provider = get_llm_provider(app.config, model_override="gemini-3.5-flash")
+    override_provider = get_llm_provider(app.config, model_override="gemini-3.8-flash")
     assert isinstance(override_provider, GeminiProvider)
     assert override_provider.auto_fallback is False
-    assert override_provider.model == "gemini-3.5-flash"
+    assert override_provider.model == "gemini-3.8-flash"
 
-    # Settings default menyertakan 'auto' di awal opsi model Gemini
+    # Settings default menyertakan 'auto' dan 4 model anti-limit
     settings_resp = client.get("/api/settings", headers=auth_headers)
     assert settings_resp.status_code == 200
     settings_data = settings_resp.get_json()
     assert settings_data["settings"]["gemini_available_models"][0] == "auto"
+    assert settings_data["settings"]["gemini_fallback_order"] == [
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-2.0-flash",
+    ]
 
     # Status urutan fallback terekspos di GET /api/usage
-    gemini_cooldown_manager.mark_cooldown("gemini-3.5-flash", minutes=30)
+    gemini_cooldown_manager.mark_cooldown("gemini-3.8-flash", minutes=30)
     usage_resp = client.get("/api/usage", headers=auth_headers)
     assert usage_resp.status_code == 200
     usage_data = usage_resp.get_json()
     assert usage_data["gemini_model_setting"] == "auto"
-    assert len(usage_data["fallback_status"]) >= 2
-    assert usage_data["fallback_status"][0]["model"] == "gemini-3.5-flash"
+    assert len(usage_data["fallback_status"]) == 4
+    assert usage_data["fallback_status"][0]["model"] == "gemini-3.8-flash"
     assert usage_data["fallback_status"][0]["status"] == "cooldown"
     assert usage_data["fallback_status"][0]["cooldown_until"] is not None
+    assert usage_data["fallback_status"][1]["model"] == "gemini-3.5-flash-lite"
     assert usage_data["fallback_status"][1]["status"] == "aktif"
+
+    # Data lama dari hari kemarin tidak boleh menimpa last_call hari ini,
+    # dan sisa limit per model harus terpisah sesuai model yang dipilih
+    from datetime import datetime, timedelta, timezone
+    from backend.extensions import db
+    from backend.models.llm_usage import LLMUsage
+    from backend.services.usage_service import record_llm_usage_summary
+
+    with app.app_context():
+        yesterday = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=1)
+        old_row = LLMUsage(
+            provider="gemini",
+            model="gemini-3.1-flash-lite",
+            input_tokens=500,
+            output_tokens=540,
+            total_tokens=1040,
+            duration_ms=2800,
+            created_at=yesterday,
+        )
+        db.session.add(old_row)
+        db.session.commit()
+
+    usage_today_empty = client.get("/api/usage", headers=auth_headers).get_json()
+    assert usage_today_empty["total_terpakai"] == 0
+    assert usage_today_empty["last_call"] is None
+    assert len(usage_today_empty["model_quotas"]) >= 4
+    assert [q["model"] for q in usage_today_empty["model_quotas"][:4]] == [
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-2.0-flash",
+    ]
+
+    with app.app_context():
+        record_llm_usage_summary(
+            {
+                "provider": "gemini",
+                "model": "gemini-3.6-flash",
+                "input_tokens": 120,
+                "output_tokens": 80,
+                "total_tokens": 200,
+                "duration_ms": 450,
+            }
+        )
+
+    patch_resp = client.patch(
+        "/api/settings",
+        headers=auth_headers,
+        json={"gemini_model": "gemini-3.6-flash"},
+    )
+    assert patch_resp.status_code == 200
+
+    usage_specific = client.get("/api/usage", headers=auth_headers).get_json()
+    assert usage_specific["gemini_model_setting"] == "gemini-3.6-flash"
+    assert usage_specific["selected_model_quota"] is not None
+    assert usage_specific["selected_model_quota"]["model"] == "gemini-3.6-flash"
+    assert usage_specific["selected_model_quota"]["tokens_used_today"] == 200
+    assert usage_specific["selected_model_quota"]["sisa_token"] == 1000000 - 200
+    assert usage_specific["selected_model_quota"]["requests_today"] == 1
+
+    quota_38 = next(
+        q for q in usage_specific["model_quotas"] if q["model"] == "gemini-3.8-flash"
+    )
+    assert quota_38["tokens_used_today"] == 0
+    assert quota_38["sisa_token"] == 1000000

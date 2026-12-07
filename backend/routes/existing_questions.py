@@ -11,6 +11,7 @@ from flask_jwt_extended import jwt_required
 from backend.core.normalizer import normalize_answer_display, normalize_for_comparison
 from backend.extensions import db
 from backend.models import ExistingQuestion
+from backend.services.puzzles_sql_loader import get_puzzles_sql_norms
 
 existing_bp = Blueprint(
     "existing_questions", __name__, url_prefix="/api/existing-questions"
@@ -21,8 +22,15 @@ existing_bp = Blueprint(
 @jwt_required()
 def list_existing_questions():
     items = ExistingQuestion.query.order_by(ExistingQuestion.id.desc()).all()
+    puzzles_sql_total = len(get_puzzles_sql_norms())
     return (
-        jsonify({"existing_questions": [i.to_dict() for i in items], "total": len(items)}),
+        jsonify(
+            {
+                "existing_questions": [i.to_dict() for i in items],
+                "total": len(items),
+                "puzzles_sql_total": puzzles_sql_total,
+            }
+        ),
         200,
     )
 

@@ -37,6 +37,27 @@ _MOCK_ID_BANK: list[dict[str, str]] = [
     {"jawaban_utama": "KUTU BUKU", "petunjuk": "Julukan akrab bagi seseorang yang sangat gemar membaca bacaan.", "usulan_kesulitan": "Mudah"},
     {"jawaban_utama": "TANGAN KANAN", "petunjuk": "Orang kepercayaan utama yang diandalkan oleh seorang pemimpin.", "usulan_kesulitan": "Sedang"},
     {"jawaban_utama": "NAIK DAUN", "petunjuk": "Sedang berada di puncak ketenaran atau meraih kesuksesan pesat.", "usulan_kesulitan": "Mudah"},
+    {"jawaban_utama": "MANGGA MUDA", "petunjuk": "Buah tropis rasa asam segar yang sering diolah menjadi rujak.", "usulan_kesulitan": "Mudah"},
+    {"jawaban_utama": "MADU ASLI", "petunjuk": "Pemanis alami kental keemasan yang dihasilkan koloni lebah.", "usulan_kesulitan": "Mudah"},
+    {"jawaban_utama": "TOPI MERAH", "petunjuk": "Penutup kepala berwarna menyala yang melindungi wajah dari terik.", "usulan_kesulitan": "Mudah"},
+    {"jawaban_utama": "LAMPU TAMAN", "petunjuk": "Sumber cahaya luar ruang yang menerangi jalan setapak malam hari.", "usulan_kesulitan": "Sedang"},
+    {"jawaban_utama": "KURSI KAYU", "petunjuk": "Tempat duduk klasik yang dirangkai oleh perajin mebel.", "usulan_kesulitan": "Mudah"},
+    {"jawaban_utama": "GAJAH DUDUK", "petunjuk": "Hewan darat raksasa berbelalai yang beristirahat tenang di tanah.", "usulan_kesulitan": "Sedang"},
+    {"jawaban_utama": "IKAN BAKAR", "petunjuk": "Hidangan laut berbumbu kecap yang dipanggang di atas bara.", "usulan_kesulitan": "Mudah"},
+    {"jawaban_utama": "KATAK LOMPAT", "petunjuk": "Amfibi hijau yang melenting cepat dari satu daun ke tepi kolam.", "usulan_kesulitan": "Sedang"},
+    {"jawaban_utama": "KELAPA MUDA", "petunjuk": "Buah tropis berair jernih menyegarkan dengan daging lembut.", "usulan_kesulitan": "Mudah"},
+    {"jawaban_utama": "GITAR KLASIK", "petunjuk": "Alat musik petik berdawai nilon bersuara hangat dan lembut.", "usulan_kesulitan": "Sulit"},
+    {"jawaban_utama": "CINCIN EMAS", "petunjuk": "Perhiasan melingkar berkilau yang disematkan di jari manis.", "usulan_kesulitan": "Mudah"},
+    {"jawaban_utama": "ISTANA PASIR", "petunjuk": "Bangunan tiruan megah yang dibentuk anak-anak di tepi pantai.", "usulan_kesulitan": "Sulit"},
+    {"jawaban_utama": "BINTANG TIMUR", "petunjuk": "Cahaya terang yang tampak menjelang fajar di ufuk sebelah sana.", "usulan_kesulitan": "Sedang"},
+    {"jawaban_utama": "MAWAR MERAH", "petunjuk": "Kuntum harum berduri yang sering melambangkan kasih sayang.", "usulan_kesulitan": "Mudah"},
+    {"jawaban_utama": "POHON RINDANG", "petunjuk": "Tumbuhan besar berdaun lebat yang memberi keteduhan di siang hari.", "usulan_kesulitan": "Sedang"},
+    {"jawaban_utama": "SEPEDA MINI", "petunjuk": "Kendaraan kayuh roda dua berukuran ringkas untuk anak.", "usulan_kesulitan": "Mudah"},
+    {"jawaban_utama": "ROKET KERTAS", "petunjuk": "Mainan lipatan anak yang diluncurkan melesat melintasi halaman.", "usulan_kesulitan": "Sulit"},
+    {"jawaban_utama": "GEMBOK EMAS", "petunjuk": "Pengunci besi berkilau kuning yang menjaga kotak berharga.", "usulan_kesulitan": "Sedang"},
+    {"jawaban_utama": "TENDA KEMAH", "petunjuk": "Hunian kain sementara yang didirikan di alam terbuka saat berlibur.", "usulan_kesulitan": "Mudah"},
+    {"jawaban_utama": "PIALA DUNIA", "petunjuk": "Trofi kejuaraan akbar antarnegara yang diperebutkan empat tahun sekali.", "usulan_kesulitan": "Sulit"},
+    {"jawaban_utama": "NANAS MADU", "petunjuk": "Buah bersisik berjambul hijau dengan rasa manis menyegarkan.", "usulan_kesulitan": "Mudah"},
 ]
 
 # 20 jawaban English Beginner (<= 20 huruf, solvable otomatis dengan ikon katalog nama_en)
@@ -61,6 +82,14 @@ _MOCK_EN_BANK: list[dict[str, str]] = [
     {"jawaban_utama": "LION KING", "petunjuk": "A majestic royal ruler roaming proudly over the savanna.", "usulan_kesulitan": "Sedang"},
     {"jawaban_utama": "MILK SHAKE", "petunjuk": "A thick chilled dairy treat blended with ice cream and syrup.", "usulan_kesulitan": "Sulit"},
     {"jawaban_utama": "MOUSE PAD", "petunjuk": "A smooth desk mat placed beneath a computer pointing device.", "usulan_kesulitan": "Sulit"},
+    {"jawaban_utama": "HONEY BEE", "petunjuk": "A striped flying pollinator gathering sweet nectar in meadows.", "usulan_kesulitan": "Mudah"},
+    {"jawaban_utama": "STAR LIGHT", "petunjuk": "Tiny distant beams twinkling softly across a clear night sky.", "usulan_kesulitan": "Sedang"},
+    {"jawaban_utama": "SHELL FISH", "petunjuk": "An ocean creature protected by a hard outer casing on the seabed.", "usulan_kesulitan": "Mudah"},
+    {"jawaban_utama": "CHAIN SAW", "petunjuk": "A motorized cutting tool with linked teeth for trimming timber.", "usulan_kesulitan": "Sulit"},
+    {"jawaban_utama": "TREE HOUSE", "petunjuk": "A cozy wooden hideout built high among sturdy garden branches.", "usulan_kesulitan": "Mudah"},
+    {"jawaban_utama": "ROCK STAR", "petunjuk": "A famous stage musician cheered wildly by huge concert crowds.", "usulan_kesulitan": "Sedang"},
+    {"jawaban_utama": "CASTLE GATE", "petunjuk": "A heavy arched entrance guarding a stone medieval fortress.", "usulan_kesulitan": "Sulit"},
+    {"jawaban_utama": "BOAT HOUSE", "petunjuk": "A lakeside shed built over water to shelter small wooden vessels.", "usulan_kesulitan": "Sedang"},
 ]
 
 # 20 jawaban Bahasa Minangkabau (kata & ungkapan sehari-hari)

@@ -350,6 +350,7 @@ export function generateIconBatch(
     created: string[];
     created_count: number;
     skipped_count: number;
+    token_usage?: TokenUsageSnapshot;
   }>("/api/backend/icons/generate-batch", {
     method: "POST",
     body: JSON.stringify({ query, count, use_ai_svg: useAiSvg }),

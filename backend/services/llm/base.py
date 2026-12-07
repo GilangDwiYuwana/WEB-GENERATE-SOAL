@@ -523,7 +523,8 @@ class LLMProvider(ABC):
             f"(JANGAN mengulang benda/hewan/makanan yang sama di beberapa soal dalam satu volume)."
             f"{comp_hint}\n"
             f"{icon_hint}"
-            f"- Hindari semua jawaban berikut: {json.dumps(avoid_list[:120], ensure_ascii=False)}\n"
+            f"- DILARANG membuat atau memodifikasi jawaban yang sudah ada berikut ({len(avoid_list)} jawaban eksisting/puzzles.sql): "
+            f"{', '.join(avoid_list[:2000]) if avoid_list else '-'}\n"
             f"- Catatan tambahan editor: {catatan or '-'}\n"
             "Kembalikan JSON valid sesuai skema."
         )

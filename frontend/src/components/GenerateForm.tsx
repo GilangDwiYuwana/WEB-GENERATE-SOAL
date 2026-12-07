@@ -60,8 +60,10 @@ interface GenerateFormProps {
 }
 
 const DEFAULT_COMPARE_MODELS: ComparisonModelOption[] = [
-  { id: "gemini-3.1-flash-lite", provider: "gemini", label: "Gemini 3.1 Flash Lite", configured: true },
-  { id: "gemini-2.5-flash", provider: "gemini", label: "Gemini 2.5 Flash", configured: true },
+  { id: "gemini-3.8-flash", provider: "gemini", label: "Gemini 3.8 Flash", configured: true },
+  { id: "gemini-3.5-flash-lite", provider: "gemini", label: "Gemini 3.5 Flash Lite", configured: true },
+  { id: "gemini-3.6-flash", provider: "gemini", label: "Gemini 3.6 Flash", configured: true },
+  { id: "gemini-2.0-flash", provider: "gemini", label: "Gemini 2.0 Flash", configured: true },
   { id: "claude-sonnet-4-20250514", provider: "anthropic", label: "Claude Sonnet 4", configured: false },
   { id: "mock", provider: "mock", label: "Mock (Offline Deterministik)", configured: true },
 ];
@@ -138,11 +140,12 @@ const AI_PROMPT_TEMPLATES: Array<{ label: string; text: string }> = [
 
 const GEMINI_FALLBACK_MODEL_OPTIONS = [
   "auto",
-  "gemini-3.5-flash",
+  "gemini-3.8-flash",
   "gemini-3.5-flash-lite",
+  "gemini-3.6-flash",
+  "gemini-2.0-flash",
   "gemini-3.1-flash-lite",
   "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
 ];
 
 const PROGRAM_ICON_META: Record<
@@ -179,7 +182,7 @@ export function GenerateForm({
 }: GenerateFormProps) {
   const [compareMode, setCompareMode] = useState(false);
   const [selectedCompareModels, setSelectedCompareModels] = useState<string[]>([
-    "gemini-3.1-flash-lite",
+    "gemini-3.8-flash",
     "mock",
   ]);
   const [filterBahasa, setFilterBahasa] = useState<string>("semua");
@@ -546,28 +549,41 @@ export function GenerateForm({
           </div>
 
           {llmProviderName === "gemini" && onUpdateRuntimeSettings && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#DCE6CF]">
-              <label
-                htmlFor="select-gemini-model"
-                className="text-xs font-semibold text-brand-ink"
-              >
-                Pilihan Model Gemini:
-              </label>
-              <select
-                id="select-gemini-model"
-                value={runtimeSettings?.gemini_model || activeModelName}
-                disabled={submitting || updatingAiSetting}
-                onChange={(e) =>
-                  handleUpdateAiSetting({ gemini_model: e.target.value })
-                }
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-brand-ink"
-              >
-                {geminiModels.map((m) => (
-                  <option key={m} value={m}>
-                    {m === "auto" ? "Auto (Fallback)" : m}
-                  </option>
-                ))}
-              </select>
+            <div className="space-y-1.5 pt-2 border-t border-[#DCE6CF]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="select-gemini-model"
+                  className="text-xs font-semibold text-brand-ink"
+                >
+                  Pilihan Model Gemini:
+                </label>
+                <select
+                  id="select-gemini-model"
+                  value={runtimeSettings?.gemini_model || activeModelName}
+                  disabled={submitting || updatingAiSetting}
+                  onChange={(e) =>
+                    handleUpdateAiSetting({ gemini_model: e.target.value })
+                  }
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-brand-ink"
+                >
+                  {geminiModels.map((m) => (
+                    <option key={m} value={m}>
+                      {m === "auto" ? "Auto (Fallback)" : m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {activeModelName === "auto" && (
+                <p className="text-[11px] text-studio-muted">
+                  Urutan Anti-Limit:{" "}
+                  <span className="font-mono text-brand-ink">
+                    {(
+                      runtimeSettings?.gemini_fallback_order ||
+                      GEMINI_FALLBACK_MODEL_OPTIONS.filter((m) => m !== "auto")
+                    ).join(" → ")}
+                  </span>
+                </p>
+              )}
             </div>
           )}
 

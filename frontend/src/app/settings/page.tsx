@@ -15,11 +15,13 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { IconCatalogManager } from "@/components/IconCatalogManager";
+import { TokenUsagePanel } from "@/components/TokenUsagePanel";
 import {
   ApiError,
   fetchExistingQuestions,
   fetchIcons,
   fetchSettings,
+  fetchUsage,
   importExistingQuestionsCsv,
   updateSettings,
 } from "@/lib/api";
@@ -28,6 +30,7 @@ import type {
   ExistingQuestionItem,
   IconItem,
   RuntimeSettings,
+  TokenUsageSnapshot,
 } from "@/lib/types";
 
 type TabId = "ikon" | "bobot" | "pastel" | "impor";
@@ -64,6 +67,8 @@ export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState<TabId>("ikon");
   const [icons, setIcons] = useState<IconItem[]>([]);
   const [settings, setSettings] = useState<RuntimeSettings | null>(null);
+  const [tokenUsage, setTokenUsage] = useState<TokenUsageSnapshot | null>(null);
+  const [loadingUsage, setLoadingUsage] = useState(false);
   const [existingQuestions, setExistingQuestions] = useState<ExistingQuestionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -81,16 +86,32 @@ export default function SettingsPage() {
     setFeedback({ type, message });
   }, []);
 
+  const refreshUsage = useCallback(async () => {
+    setLoadingUsage(true);
+    try {
+      const usageRes = await fetchUsage();
+      setTokenUsage(usageRes);
+    } catch {
+      // Abaikan kegagalan segarkan pasif
+    } finally {
+      setLoadingUsage(false);
+    }
+  }, []);
+
   const loadAll = useCallback(async () => {
     try {
-      const [iconsRes, settingsRes, existingRes] = await Promise.all([
+      const [iconsRes, settingsRes, existingRes, usageRes] = await Promise.all([
         fetchIcons(),
         fetchSettings(),
         fetchExistingQuestions(),
+        fetchUsage().catch(() => null),
       ]);
       setIcons(iconsRes.icons || []);
       setSettings(settingsRes.settings);
       setExistingQuestions(existingRes.existing_questions || []);
+      if (usageRes) {
+        setTokenUsage(usageRes);
+      }
     } catch (err) {
       showFeedback(
         "error",
@@ -100,6 +121,15 @@ export default function SettingsPage() {
       setLoading(false);
     }
   }, [showFeedback]);
+
+  const handleUpdateAiSettings = useCallback(
+    async (patch: Partial<RuntimeSettings>) => {
+      const res = await updateSettings(patch);
+      setSettings(res.settings);
+      await refreshUsage();
+    },
+    [refreshUsage]
+  );
 
   useEffect(() => {
     loadAll();
@@ -278,11 +308,30 @@ export default function SettingsPage() {
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             {/* Tab 1: Katalog Ikon */}
             {activeTab === "ikon" && (
-              <div role="tabpanel" id="panel-ikon" aria-labelledby="tab-ikon">
+              <div
+                role="tabpanel"
+                id="panel-ikon"
+                aria-labelledby="tab-ikon"
+                className="space-y-5"
+              >
+                <TokenUsagePanel
+                  usage={tokenUsage}
+                  loading={loadingUsage}
+                  onRefresh={refreshUsage}
+                  availableModels={settings?.gemini_available_models}
+                  onSelectModel={(model) =>
+                    handleUpdateAiSettings({ gemini_model: model })
+                  }
+                />
                 <IconCatalogManager
                   icons={icons}
                   onChanged={loadAll}
                   onFeedback={showFeedback}
+                  runtimeSettings={settings}
+                  tokenUsage={tokenUsage}
+                  onUpdateRuntimeSettings={handleUpdateAiSettings}
+                  onTokenUsageChange={setTokenUsage}
+                  onRefreshUsage={refreshUsage}
                 />
               </div>
             )}
@@ -352,39 +401,57 @@ export default function SettingsPage() {
                   </div>
 
                   {settings.llm_provider === "gemini" && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#DCE6CF]">
-                      <label
-                        htmlFor="settings-gemini-model"
-                        className="text-xs font-semibold text-brand-ink"
-                      >
-                        Model Gemini Aktif
-                      </label>
-                      <select
-                        id="settings-gemini-model"
-                        value={settings.gemini_model || "auto"}
-                        onChange={(e) =>
-                          setSettings({
-                            ...settings,
-                            gemini_model: e.target.value,
-                          })
-                        }
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink"
-                      >
-                        {(
-                          settings.gemini_available_models || [
-                            "auto",
-                            "gemini-3.5-flash",
-                            "gemini-3.5-flash-lite",
-                            "gemini-3.1-flash-lite",
-                            "gemini-2.5-flash",
-                            "gemini-2.5-flash-lite",
-                          ]
-                        ).map((m) => (
-                          <option key={m} value={m}>
-                            {m === "auto" ? "Auto (Fallback)" : m}
-                          </option>
-                        ))}
-                      </select>
+                    <div className="space-y-1.5 pt-2 border-t border-[#DCE6CF]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor="settings-gemini-model"
+                          className="text-xs font-semibold text-brand-ink"
+                        >
+                          Model Gemini Aktif
+                        </label>
+                        <select
+                          id="settings-gemini-model"
+                          value={settings.gemini_model || "auto"}
+                          onChange={(e) =>
+                            setSettings({
+                              ...settings,
+                              gemini_model: e.target.value,
+                            })
+                          }
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink"
+                        >
+                          {(
+                            settings.gemini_available_models || [
+                              "auto",
+                              "gemini-3.8-flash",
+                              "gemini-3.5-flash-lite",
+                              "gemini-3.6-flash",
+                              "gemini-2.0-flash",
+                              "gemini-3.1-flash-lite",
+                              "gemini-2.5-flash",
+                            ]
+                          ).map((m) => (
+                            <option key={m} value={m}>
+                              {m === "auto" ? "Auto (Fallback)" : m}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {(settings.gemini_model || "auto") === "auto" && (
+                        <p className="text-[11px] text-studio-muted">
+                          Urutan Auto Fallback:{" "}
+                          <span className="font-mono text-brand-ink">
+                            {(
+                              settings.gemini_fallback_order || [
+                                "gemini-3.8-flash",
+                                "gemini-3.5-flash-lite",
+                                "gemini-3.6-flash",
+                                "gemini-2.0-flash",
+                              ]
+                            ).join(" → ")}
+                          </span>
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>

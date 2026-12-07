@@ -188,6 +188,20 @@ export interface GeminiFallbackStatusItem {
   cooldown_until: string | null;
 }
 
+export interface ModelQuotaStatus {
+  model: string;
+  status: "aktif" | "cooldown" | string;
+  cooldown_until: string | null;
+  tokens_used_today: number;
+  requests_today: number;
+  token_budget: number;
+  sisa_token: number;
+  sisa_token_budget: number;
+  sisa_token_provider: number | null;
+  sisa_token_sumber: "provider" | "budget" | string;
+  sisa_pct: number;
+}
+
 export interface RateLimitSnapshot {
   enabled: boolean;
   max_requests: number;
@@ -201,7 +215,10 @@ export interface TokenUsageSnapshot {
   model: string;
   gemini_model_setting?: string;
   gemini_fallback_order?: string[];
+  available_models?: string[];
   fallback_status?: GeminiFallbackStatusItem[];
+  model_quotas?: ModelQuotaStatus[];
+  selected_model_quota?: ModelQuotaStatus | null;
   token_budget: number;
   periode: string;
   total_terpakai: number;

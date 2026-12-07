@@ -56,7 +56,7 @@ class Config:
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
     GEMINI_MODEL = os.getenv("GEMINI_MODEL", "auto").strip() or "auto"
     _DEFAULT_GEMINI_FALLBACK = (
-        "gemini-3.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-2.5-flash,gemini-2.5-flash-lite"
+        "gemini-3.8-flash,gemini-3.5-flash-lite,gemini-3.6-flash,gemini-2.0-flash"
     )
     GEMINI_MODEL_FALLBACK = [
         m.strip()
@@ -76,6 +76,9 @@ class Config:
     )
     ADMIN_API_BASE_URL = os.getenv("ADMIN_API_BASE_URL", "").strip()
     ADMIN_API_TOKEN = os.getenv("ADMIN_API_TOKEN", "").strip()
+    PUZZLES_SQL_PATH = os.getenv(
+        "PUZZLES_SQL_PATH", str(PROJECT_ROOT / "puzzles.sql")
+    ).strip()
 
     # Direktori aset & gambar kartu soal yang dirender
     GENERATED_IMAGES_DIR = os.getenv(

@@ -1,6 +1,6 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { TokenUsagePanel } from "../TokenUsagePanel";
 import type { TokenUsageSnapshot } from "@/lib/types";
 
@@ -138,8 +138,91 @@ describe("TokenUsagePanel", () => {
     render(<TokenUsagePanel usage={fallbackUsage} />);
 
     expect(screen.getByText("Fallback dari gemini-3.5-flash")).toBeInTheDocument();
-    expect(screen.getByText("Status Urutan Fallback Gemini")).toBeInTheDocument();
+    expect(screen.getByText(/Status Urutan Fallback Gemini/i)).toBeInTheDocument();
     expect(screen.getByText(/Cooldown sampai/i)).toBeInTheDocument();
     expect(screen.getByText("Aktif")).toBeInTheDocument();
+  });
+
+  it("memungkinkan memilih model AI dan menampilkan sisa limit per model terpilih", () => {
+    const onSelectModel = vi.fn().mockResolvedValue(undefined);
+    const usageWithQuotas: TokenUsageSnapshot = {
+      provider: "gemini",
+      model: "gemini-3.6-flash",
+      gemini_model_setting: "gemini-3.6-flash",
+      available_models: [
+        "auto",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-2.0-flash",
+      ],
+      model_quotas: [
+        {
+          model: "gemini-3.8-flash",
+          status: "aktif",
+          cooldown_until: null,
+          tokens_used_today: 0,
+          requests_today: 0,
+          token_budget: 1000000,
+          sisa_token: 1000000,
+          sisa_token_budget: 1000000,
+          sisa_token_provider: null,
+          sisa_token_sumber: "budget",
+          sisa_pct: 100,
+        },
+        {
+          model: "gemini-3.6-flash",
+          status: "aktif",
+          cooldown_until: null,
+          tokens_used_today: 2500,
+          requests_today: 2,
+          token_budget: 1000000,
+          sisa_token: 997500,
+          sisa_token_budget: 997500,
+          sisa_token_provider: null,
+          sisa_token_sumber: "budget",
+          sisa_pct: 100,
+        },
+      ],
+      selected_model_quota: {
+        model: "gemini-3.6-flash",
+        status: "aktif",
+        cooldown_until: null,
+        tokens_used_today: 2500,
+        requests_today: 2,
+        token_budget: 1000000,
+        sisa_token: 997500,
+        sisa_token_budget: 997500,
+        sisa_token_provider: null,
+        sisa_token_sumber: "budget",
+        sisa_pct: 100,
+      },
+      token_budget: 1000000,
+      periode: "harian",
+      total_terpakai: 2500,
+      sisa_token: 997500,
+      sisa_token_budget: 997500,
+      sisa_token_provider: null,
+      sisa_token_sumber: "budget",
+      last_call: null,
+      rate_limit: {
+        enabled: true,
+        max_requests: 10,
+        window_seconds: 60,
+        remaining_requests: 8,
+        retry_after_seconds: 0,
+      },
+    };
+
+    render(<TokenUsagePanel usage={usageWithQuotas} onSelectModel={onSelectModel} />);
+
+    expect(screen.getByText("Terpakai (gemini-3.6-flash)")).toBeInTheDocument();
+    expect(screen.getByText("Sisa Limit Model")).toBeInTheDocument();
+    expect(screen.getAllByText("997.500").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("Dipilih")).toBeInTheDocument();
+
+    const select = screen.getByLabelText("Pilih Model AI di Penggunaan Token") as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "gemini-3.8-flash" } });
+    expect(onSelectModel).toHaveBeenCalledWith("gemini-3.8-flash");
   });
 });

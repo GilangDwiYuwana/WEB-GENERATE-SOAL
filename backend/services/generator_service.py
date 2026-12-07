@@ -54,6 +54,10 @@ from backend.services.llm.factory import (
     get_llm_provider,
     list_comparison_models,
 )
+from backend.services.puzzles_sql_loader import (
+    get_puzzles_sql_answers,
+    get_puzzles_sql_norms,
+)
 from backend.services.usage_service import record_llm_usage_summary
 
 logger = logging.getLogger(__name__)
@@ -65,7 +69,14 @@ def get_runtime_settings() -> dict[str, Any]:
     rows = {s.kunci: s.nilai for s in Setting.query.all()}
     env_provider = str(current_app.config.get("LLM_PROVIDER", "mock")).strip().lower()
     fallback_order = get_gemini_fallback_order(current_app.config)
-    configured_gemini_model = str(rows.get("gemini_model") or "").strip() or "auto"
+    configured_gemini_model = (
+        str(
+            rows.get("gemini_model")
+            or current_app.config.get("GEMINI_MODEL")
+            or "auto"
+        ).strip()
+        or "auto"
+    )
     rate_limit_enabled_raw = rows.get("rate_limit_enabled")
     rate_limit_enabled = (
         True if rate_limit_enabled_raw is None else bool(rate_limit_enabled_raw)
@@ -80,11 +91,12 @@ def get_runtime_settings() -> dict[str, Any]:
     available_gemini_models: list[str] = ["auto"]
     for m in [
         *fallback_order,
-        "gemini-3.5-flash",
+        "gemini-3.8-flash",
         "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-2.0-flash",
         "gemini-3.1-flash-lite",
         "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
     ]:
         if m and m not in available_gemini_models:
             available_gemini_models.append(m)
@@ -349,7 +361,23 @@ def _build_single_draft_payload(
 
 
 def _collect_existing_norms() -> set[str]:
-    return {row[0] for row in db.session.query(ExistingQuestion.jawaban_norm).all()}
+    db_norms = {
+        row[0] for row in db.session.query(ExistingQuestion.jawaban_norm).all() if row[0]
+    }
+    return db_norms | get_puzzles_sql_norms()
+
+
+def _merge_avoid_answers(*answer_groups: list[str]) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for group in answer_groups:
+        for ans in group:
+            text = str(ans or "").strip()
+            norm = normalize_for_comparison(text)
+            if text and norm and norm not in seen:
+                seen.add(norm)
+                merged.append(text)
+    return merged
 
 
 def _collect_other_job_draft_norms(exclude_job_id: int | None = None) -> set[str]:
@@ -611,10 +639,12 @@ def _collect_valid_candidates(
         h.strip().lower() for h in (initial_excluded_hexes or set()) if h
     }
 
+    puzzles_sql_answers = get_puzzles_sql_answers()
+    puzzles_sql_norms = get_puzzles_sql_norms()
     seen_norms: set[str] = {
         normalize_for_comparison(ans) for ans in avoid_answers if ans
-    }
-    dynamic_avoid: list[str] = list(avoid_answers)
+    } | puzzles_sql_norms
+    dynamic_avoid: list[str] = _merge_avoid_answers(avoid_answers, puzzles_sql_answers)
 
     accepted_solvable: list[dict[str, Any]] = []
     fallback_reused_icon: list[dict[str, Any]] = []
@@ -824,7 +854,9 @@ def generate_job_with_drafts(
         .order_by(Draft.id.desc())
         .all()
     ]
-    avoid_answers = list(dict.fromkeys(existing_drafts + existing_answers))
+    avoid_answers = _merge_avoid_answers(
+        existing_drafts, existing_answers, get_puzzles_sql_answers()
+    )
 
     target_comp = compute_target_composition(
         jumlah,
@@ -1040,8 +1072,11 @@ def regenerate_single_draft(
         .order_by(Draft.id.desc())
         .all()
     ]
-    avoid_answers = list(
-        dict.fromkeys(same_job_answers + other_draft_answers + existing_answers)
+    avoid_answers = _merge_avoid_answers(
+        same_job_answers,
+        other_draft_answers,
+        existing_answers,
+        get_puzzles_sql_answers(),
     )
 
     catatan = job.catatan
@@ -1270,7 +1305,9 @@ def compare_models_generate(
         .order_by(Draft.id.desc())
         .all()
     ]
-    avoid_answers = list(dict.fromkeys(existing_drafts + existing_answers))
+    avoid_answers = _merge_avoid_answers(
+        existing_drafts, existing_answers, get_puzzles_sql_answers()
+    )
     existing_norms = _collect_existing_norms()
     other_job_norms = _collect_other_job_draft_norms()
 

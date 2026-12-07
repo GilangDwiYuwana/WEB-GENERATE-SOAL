@@ -13,11 +13,12 @@ from backend.services.llm.gemini_client import (
 from backend.services.llm.mock_client import MockLLMProvider
 
 COMPARISON_MODEL_CATALOG: list[dict[str, str]] = [
-    {"id": "gemini-3.5-flash", "provider": "gemini", "label": "Gemini 3.5 Flash"},
+    {"id": "gemini-3.8-flash", "provider": "gemini", "label": "Gemini 3.8 Flash"},
     {"id": "gemini-3.5-flash-lite", "provider": "gemini", "label": "Gemini 3.5 Flash Lite"},
+    {"id": "gemini-3.6-flash", "provider": "gemini", "label": "Gemini 3.6 Flash"},
+    {"id": "gemini-2.0-flash", "provider": "gemini", "label": "Gemini 2.0 Flash"},
     {"id": "gemini-3.1-flash-lite", "provider": "gemini", "label": "Gemini 3.1 Flash Lite"},
     {"id": "gemini-2.5-flash", "provider": "gemini", "label": "Gemini 2.5 Flash"},
-    {"id": "gemini-2.5-flash-lite", "provider": "gemini", "label": "Gemini 2.5 Flash Lite"},
     {"id": "claude-sonnet-4-20250514", "provider": "anthropic", "label": "Claude Sonnet 4"},
     {"id": "claude-3-5-haiku-latest", "provider": "anthropic", "label": "Claude 3.5 Haiku"},
     {"id": "mock", "provider": "mock", "label": "Mock (Offline Deterministik)"},
